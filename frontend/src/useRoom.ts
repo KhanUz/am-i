@@ -137,12 +137,17 @@ export function useRoom() {
         setPlayers(msg.players);
         break;
       case "error":
-        // Join rejections ("room X not found", "room is full") are fatal — the
-        // server closes the socket right after; onclose must not bury this
-        // message under a reconnect loop.
-        fatalRef.current = true;
-        setPhase("error");
-        setError(msg.message);
+        // fatal = the server rejected the join and is closing the socket
+        // ("room not found", "room is full") — go to the error screen.
+        // Everything else ("no guess is allowed right now", …) is a
+        // transient rejection: show the banner, the connection stays.
+        if (msg.fatal) {
+          fatalRef.current = true;
+          setPhase("error");
+          setError(msg.message);
+        } else {
+          setError(msg.message);
+        }
         break;
     }
   }, []);

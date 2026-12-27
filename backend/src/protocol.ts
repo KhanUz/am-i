@@ -79,4 +79,4 @@ export type ServerMessage =
       /** full roster with updated scores */
       players: PlayerPublic[];
     }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; fatal?: boolean };

@@ -67,4 +67,4 @@ export type ServerMessage =
       reveal: Reveal;
       players: PlayerPublic[];
     }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; fatal?: boolean };

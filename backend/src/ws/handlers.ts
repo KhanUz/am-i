@@ -30,8 +30,10 @@ function send(ws: WebSocket, message: ServerMessage): void {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
 }
 
-function sendError(ws: WebSocket, message: string): void {
-  send(ws, { type: "error", message });
+function sendError(ws: WebSocket, message: string, fatal = false): void {
+  // fatal = the socket is about to close (join rejections); everything else
+  // is a transient rejection the player sees as a dismissible banner
+  send(ws, { type: "error", message, fatal });
 }
 
 function safeParse(raw: unknown): ClientMessage | null {
@@ -136,12 +138,12 @@ function join(conn: Connection, msg: JoinMsg): void {
   const room = roomManager.get(String(msg.room ?? ""));
 
   if (!room) {
-    sendError(conn.ws, `room ${msg.room} not found`);
+    sendError(conn.ws, `room ${msg.room} not found`, true);
     conn.ws.close();
     return;
   }
   if (room.isFull) {
-    sendError(conn.ws, `room ${room.code} is full (${room.maxPlayers} players max)`);
+    sendError(conn.ws, `room ${room.code} is full (${room.maxPlayers} players max)`, true);
     conn.ws.close();
     return;
   }
