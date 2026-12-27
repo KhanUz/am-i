@@ -162,11 +162,7 @@ function join(conn: Connection, msg: JoinMsg): void {
     player.id,
   );
 
-  // Auto-start the first round as soon as the room has two seated players.
-  if (room.needsRoundStart) {
-    room.markRoundLaunching(null);
-    startRound(room);
-  }
+  // The table starts the round manually once enough players are seated.
 }
 
 function submitAnswer(conn: Connection, msg: AnswerMsg): void {

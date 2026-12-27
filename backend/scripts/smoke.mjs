@@ -51,10 +51,13 @@ async function main() {
   const { code, maxPlayers } = await res.json();
   console.log(`created room ${code} (max ${maxPlayers})`);
 
-  // 2. two players join → round 1 auto-starts
+  // 2. two players join → a seated player starts round 1
   const alice = await connect("alice", code);
   await delay(300);
   const bob = await connect("bob", code);
+  // rounds are started manually once both players are seated
+  await waitFor(alice, "player_joined", (m) => m.player.name === "bob");
+  alice.ws.send(JSON.stringify({ type: "next_round" }));
 
   const aStart = await waitFor(alice, "round_start", (m) => m.round === 1);
   const bStart = await waitFor(bob, "round_start", (m) => m.round === 1);

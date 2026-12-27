@@ -1,0 +1,7 @@
+1） add a background music（use mp3 in this temp file)
+2)in issue you will see a picture, that is the waiting room, it gives the hint that it needs more than 2 players, but it is a 2 player room.
+so I need you to delete the extra boxes and add a start game button
+
+important note: I need you to blend in with the website style in general and don't break anything.
+
+for debugging give me a local link so I can see the changes instead the main deployed link

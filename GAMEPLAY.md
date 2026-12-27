@@ -37,8 +37,8 @@ standings show on the verdict card after each round (`you 2 · sam 1`).
 waiting → question → guessing → reveal → (next round) → waiting …
 ```
 
-1. **waiting** — players join by room code. A round starts automatically once
-   2 players are seated (or anyone presses *start round / next round*).
+1. **waiting** — players join by room code. Once 2 players are seated,
+   anyone can press *start game* (or *next round* after a reveal).
 
 2. **question** — the AI produces a question (served from the SQLite content
    DB — `backend/data/am-i.db`, one `questions` row per day; falls back to the

@@ -14,8 +14,10 @@
  * The AudioContext is created lazily and resumed on demand: by the time any
  * sound fires, the player has clicked something (join / create), which
  * unlocks audio in every browser. If the context is still suspended (no
- * gesture yet — e.g. a rejoin), play() skips silently. Muted state lives in
- * localStorage; the HUD speaker toggles it.
+ * gesture yet — e.g. a rejoin), play() skips silently. A looping background
+ * track lives outside the context as an HTMLAudioElement and shares the same
+ * muted flag; it starts on the first pointer/key gesture and never autoplays.
+ * Muted state lives in localStorage; the HUD speaker toggles both.
  */
 
 type Cue =
@@ -27,7 +29,11 @@ type Cue =
   | "lose";
 
 const MUTE_KEY = "ami:muted";
+const MUSIC_URL = "/music/background.mp3";
+const MUSIC_VOLUME = 0.22;
 let ctx: AudioContext | null = null;
+let music: HTMLAudioElement | null = null;
+let musicStarted = false;
 let muted = (() => {
   try {
     return localStorage.getItem(MUTE_KEY) === "1";
@@ -51,11 +57,40 @@ export function setMuted(next: boolean): void {
     /* private mode */
   }
   for (const fn of muteListeners) fn(next);
+  syncMusic();
 }
 
 export function onMuteChange(fn: (m: boolean) => void): () => void {
   muteListeners.add(fn);
   return () => muteListeners.delete(fn);
+}
+
+function ensureMusic(): HTMLAudioElement | null {
+  if (typeof Audio === "undefined") return null;
+  if (!music) {
+    music = new Audio(MUSIC_URL);
+    music.loop = true;
+    music.preload = "auto";
+    music.volume = MUSIC_VOLUME;
+  }
+  return music;
+}
+
+function syncMusic(): void {
+  if (!musicStarted) return;
+  if (muted) {
+    music?.pause();
+    return;
+  }
+  const el = ensureMusic();
+  if (!el) return;
+  if (el.paused) void el.play().catch(() => {});
+}
+
+/** Start the looping house track on the first user gesture. */
+export function startMusic(): void {
+  musicStarted = true;
+  syncMusic();
 }
 
 function ensureCtx(): AudioContext | null {
