@@ -35,6 +35,12 @@ export function useRoom() {
   const [error, setError] = useState<string | null>(null);
   /** set when the server rejects the join — onclose then skips reconnecting */
   const fatalRef = useRef(false);
+
+  // double-submit latch: a guess message is in flight (F19's arm→confirm
+  // protects against stray clicks; this covers a fast double-click on the
+  // confirm tap, whose second submit_guess would land after the reveal and
+  // bounce as "no guess is allowed right now")
+  const guessSentRef = useRef(false);
   /** {code, name} of the join currently in flight — saved only on "joined" */
   const pendingSessionRef = useRef<{ code: string; name: string } | null>(null);
   const [roomCode, setRoomCode] = useState<string | null>(null);
@@ -97,6 +103,7 @@ export function useRoom() {
         setRole(msg.yourRole);
         setCandidates(null);
         setReveal(null);
+        guessSentRef.current = false; // new round, guessing opens again
         play("deal"); // cards leaving the deck
         break;
       }
@@ -114,6 +121,7 @@ export function useRoom() {
         } else {
           setCandidates(null);
         }
+        guessSentRef.current = false; // the asker may now guess — once
         break;
       }
       case "reveal": {
@@ -272,6 +280,10 @@ export function useRoom() {
   }, []);
 
   const submitGuess = useCallback((choice: Slot) => {
+    // one guess per round: the latch closes on send, reopens when the
+    // server opens the next guessing window (awaiting_guess / round_start)
+    if (guessSentRef.current) return;
+    guessSentRef.current = true;
     wsRef.current?.send(JSON.stringify({ type: "submit_guess", choice }));
   }, []);
 

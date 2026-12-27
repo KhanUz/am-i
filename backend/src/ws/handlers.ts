@@ -221,7 +221,16 @@ function submitGuess(conn: Connection, msg: GuessMsg): void {
   if (!Number.isInteger(choice)) return sendError(conn.ws, "pick a card");
 
   const reveal = room.submitGuess(playerId, choice);
-  if (!reveal) return sendError(conn.ws, "no guess is allowed right now");
+  if (!reveal) {
+    // A guess already accepted this round makes a repeat submit_guess a
+    // no-op, not an error — the asker's double-click second message lands
+    // here and must not disturb the table. Anything else stays a real
+    // rejection (banner, not a kick).
+    if (!room.guessLocked || playerId !== room.askerId) {
+      sendError(conn.ws, "no guess is allowed right now");
+    }
+    return;
+  }
 
   const asker = room.asker();
   const answerer = room.answerer();

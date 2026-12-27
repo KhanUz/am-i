@@ -181,9 +181,13 @@ function pick<T>(arr: T[]): T {
     this.phase = "guessing";
   }
 
+  /** a guess was already accepted this round (double-click guard) */
+  get guessLocked(): boolean {
+    return this.chosenSlot !== null;
+  }
+
   /** Asker locks in their pick. Returns null unless a guess is legal now. */
-  submitGuess(guesserId: string, choice: Slot): Reveal | null {
-    if (this.phase !== "guessing" || this.slots === null) return null;
+  submitGuess(guesserId: string, choice: Slot): Reveal | null {    if (this.phase !== "guessing" || this.slots === null) return null;
     if (guesserId !== this.askerId) return null;
     if (!Number.isInteger(choice) || choice < 0 || choice >= this.slots.texts.length) return null;
     this.chosenSlot = choice;
