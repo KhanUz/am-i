@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { config } from "../config.js";
 import type { Lang } from "../db/store.js";
 
@@ -14,31 +15,36 @@ const DECOY_BLUFF: Record<Lang, string> = {
   zh: "说实话？不太想说……大概就是那样吧。",
 };
 
-const SYSTEM_PROMPT =
-  "You are impersonating a player in a party bluff game. You are given a " +
-  "question, everything that player has typed before (their profile), and " +
-  "the REAL answer they just gave. Write SEVERAL alternative answers THEY " +
-  "could have given, designed so that even their friends cannot tell them " +
-  "apart by style. Each variant must be clearly different from the real " +
-  "answer and from the other variants in CONTENT (different memory, " +
-  "different detail — never a rewording) — but IDENTICAL in FORM: " +
-  "copy the real answer's length closely, and mirror the player's writing " +
-  "habits exactly — same capitalization (lowercase if they write lowercase), " +
-  "same punctuation style (or absence of it), same slang, abbreviations, " +
-  "emoji use, and a similar rate of typos and grammar slips: if the real " +
-  "answer is sloppy, be sloppy the same way; if it is clean, be clean. " +
-  "First person, in their voice, inventing plausible details. Never repeat " +
-  "their earlier lines verbatim. Never mention AI, machines, models, or the " +
-  "game itself. No preamble, no quotes, no numbering. " +
-  "LANGUAGE RULE: write the variants in the same language the real answer " +
-  "was written in (Chinese real answer → Chinese variants; English → English), " +
-  "regardless of the question's language.";
-
-/** Per-language housekeeping layered over the shared rules. */
-const LANG_PROMPT: Record<Lang, string> = {
-  en: "The table's language is English: unless the real answer is in another language, write the variants in natural, casual English.",
-  zh: "牌桌语言是中文：除非真实回答本身是英文，否则用简体中文写变体——自然的口语，可以用网络用语，像真实玩家打字。不要夹杂英文。",
+/** Glue line for a player with no history — lives here, not in the prompt files. */
+const NO_FACTS: Record<Lang, string> = {
+  en: "(nothing yet — this is their first answer)",
+  zh: "（还没有任何记录——这是 ta 的第一次回答）",
 };
+
+/**
+ * Prompts live in ./prompts/ as `<kind>.<lang>.txt` — one system prompt and
+ * one user template per language (see prompts/README.md). Read on EVERY call,
+ * never cached: prompt edits go live without a rebuild or restart, in dev
+ * (tsx reads src/) and in the container (dist/ gets a copy at build time).
+ * Falls back to the .en file when a language's file is missing.
+ */
+const PROMPTS_DIR = new URL("./prompts/", import.meta.url);
+
+async function loadPrompt(kind: "system" | "user", lang: Lang): Promise<string> {
+  for (const l of [lang, "en"] as Lang[]) {
+    try {
+      return await readFile(new URL(`${kind}.${l}.txt`, PROMPTS_DIR), "utf8");
+    } catch {
+      /* missing — try the next candidate */
+    }
+  }
+  throw new Error(`no ${kind} prompt file for lang "${lang}"`);
+}
+
+/** Fill a template's placeholders in one pass, so user text containing {{…}} survives. */
+function fillTemplate(tpl: string, vars: Record<string, string>): string {
+  return tpl.replace(/\{\{(\w+)\}\}/g, (_, key: string) => vars[key] ?? `{{${key}}}`);
+}
 
 /** How many bluffs to forge per round. */
 export const BLUFF_COUNT = 3;
@@ -62,6 +68,20 @@ export async function impersonate(
   }
 
   try {
+    const [system, userTpl] = await Promise.all([
+      loadPrompt("system", lang),
+      loadPrompt("user", lang),
+    ]);
+    const user = fillTemplate(userTpl, {
+      QUESTION: question,
+      PLAYER: playerName,
+      FACTS: facts.length
+        ? facts.map((f, i) => `${i + 1}. ${f}`).join("\n")
+        : NO_FACTS[lang],
+      REAL_ANSWER: realAnswer,
+      BLUFF_COUNT: String(BLUFF_COUNT),
+    });
+
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -72,23 +92,8 @@ export async function impersonate(
         model,
         max_tokens: 1200,
         messages: [
-          { role: "system", content: `${SYSTEM_PROMPT}\n\n${LANG_PROMPT[lang]}` },
-          {
-            role: "user",
-            content:
-              `Question: ${question}\n` +
-              `Player: ${playerName}\n` +
-              `Everything they have said so far (oldest first):\n` +
-              (facts.length
-                ? facts.map((f, i) => `${i + 1}. ${f}`).join("\n")
-                : "(nothing yet — this is their first answer)") +
-              `\n\nTheir REAL answer this round:\n"${realAnswer}"\n\n` +
-              `Write ${BLUFF_COUNT} alternative answers they could have given, ` +
-              `one per line, in their voice. Match the real answer's length and ` +
-              `typing style (capitals, punctuation, slang, typo rate) so the ` +
-              `variants are indistinguishable in form — but make each about ` +
-              `something different.`,
-          },
+          { role: "system", content: system },
+          { role: "user", content: user },
         ],
       }),
       signal: AbortSignal.timeout(20_000),

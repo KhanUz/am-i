@@ -1,0 +1,9 @@
+Question: {{QUESTION}}
+Player: {{PLAYER}}
+Everything they have said so far (oldest first):
+{{FACTS}}
+
+Their REAL answer this round:
+"{{REAL_ANSWER}}"
+
+Write {{BLUFF_COUNT}} alternative answers they could have given, one per line, in their voice. Match the real answer's length and typing style (capitals, punctuation, slang, typo rate) so the variants are indistinguishable in form — but make each about something different.
