@@ -1,9 +1,24 @@
 # Shader filters
 
 Drop-in fragment shaders for the ShaderFilter lens (`frontend/src/ShaderFilter.tsx`).
-Each `.frag` here is hot-swappable at runtime via `?filter=<name>` in the URL
-(no extension), and the toggle pill fades `u_intensity` between the clean DOM
-raster and the filtered copy.
+
+**Default on**: with no URL param the engine boots the default chain
+`crt → dreamwave` (crt renders into an offscreen buffer, dreamwave reads it
+and draws to the screen). The status pill's **shaders on/off** button (and
+`localStorage["shaders:enabled"]`) turns the whole lens off; `?nofilter`
+skips the engine entirely.
+
+`?filter=<name>` previews a single filter instead of the chain — handy for
+tuning. In a preview the engine pins `u_loading` to 1 so standalone filters
+that use it still show themselves.
+
+## The chain and u_loading
+
+Later passes sample the previous pass's buffer, so a chain is an effect
+pipeline, not a blend. Every pass may declare `uniform float u_loading` —
+the engine eases it 0→1 while the app holds `setShaderLoading(true)`
+(App raises it while connecting and while the house forges its bluff).
+`dreamwave.frag` scales itself by it: idle glow at 0, full swell at 1.
 
 ## Contract
 
@@ -11,12 +26,13 @@ Every filter receives:
 
 | uniform      | meaning                                              |
 |--------------|------------------------------------------------------|
-| `u_scene`    | the captured UI raster (sampler2D)                   |
+| `u_scene`    | the captured UI raster, or the previous pass's buffer (sampler2D) |
 | `u_res`      | canvas size in pixels                                |
 | `u_time`     | seconds since engine start                           |
 | `u_intensity`| 0 = pixel-exact passthrough, 1 = full filter         |
 | `u_flip`     | 1 when the source raster is top-down (DOM)           |
 | `u_bg`       | page background color to composite transparent pixels over |
+| `u_loading`  | optional — 0 idle → 1 the house is working (engine-eased) |
 
 Required boilerplate:
 

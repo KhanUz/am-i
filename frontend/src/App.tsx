@@ -3,6 +3,7 @@ import type { Slot } from "./protocol";
 import { useRoom } from "./useRoom";
 import ShaderBackground from "./ShaderBackground";
 import { play, isMuted, setMuted, onMuteChange, startMusic } from "./sfx";
+import { setShaderLoading } from "./ShaderFilter";
 
 /* ---------- small pieces ---------- */
 
@@ -201,6 +202,15 @@ export default function App() {
   useEffect(() => {
     if (room.gamePhase !== "guessing") setPendingGuess(null);
   }, [room.gamePhase]);
+
+  // the loading swell: the dreamwave pass wakes while the house is working —
+  // connecting to a room, or forging (an answer was sent and the AI bluff is
+  // in flight). Eases back out when the moment passes.
+  const houseBusy = room.phase === "connecting" || room.gamePhase === "forging";
+  useEffect(() => {
+    setShaderLoading(houseBusy);
+    return () => setShaderLoading(false);
+  }, [houseBusy]);
 
   // the room's atmosphere: shader background follows the game's pulse
   const shaderMood =

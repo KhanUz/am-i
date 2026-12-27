@@ -12,15 +12,29 @@ import { createPortal } from "react-dom";
  * redrawn through a fullscreen WebGL2 fragment shader on a canvas stacked
  * above it. The pointer goes to the DOM, never to the filter canvas.
  *
- * Safety rails:
+ * Pass chain: the engine can run several filters back to back. Pass 0
+ * samples the DOM raster; every later pass samples the previous pass's
+ * offscreen buffer; only the last pass draws to the screen. The default
+ * chain is `crt → dreamwave` — crt is the house look, dreamwave swells in
+ * while the house is working (see u_loading). Each pass keeps its own
+ * knobs; the panel prefixes rows with the pass name when chaining.
+ *
+ * u_loading: an engine-driven uniform (not a knob) that eases 0→1 while
+ * `setShaderLoading(true)` is held — App raises it while connecting,
+ * forging and sending. Shaders that declare `uniform float u_loading`
+ * (dreamwave) scale themselves by it, so the effect is a swell, not a
+ * switch. A `?filter=<name>` preview forces it to 1 so single filters
+ * still show themselves standalone.
+ *
+ * Defaults ON — no URL param needed. Safety rails:
  *  - the filter canvas hides only after fading to passthrough, so "off"
  *    reveals the live DOM, never a frozen frame;
  *  - repeated capture failures or a lost GL context "eject": the canvases
  *    are removed and the plain DOM UI carries the page (the stage survives
  *    as a fixed div, so React's portal keeps working untouched);
- *  - strictly opt-in: the engine boots ONLY when the URL carries
- *    `?filter=<name>` (a .frag in /shaders/filters/); `?nofilter` also
- *    skips it. No param — plain DOM, no canvases, no GL.
+ *  - `?nofilter` skips the engine entirely; `?filter=<name>` previews a
+ *    single filter (missing file there still ejects). A chain frag that
+ *    goes missing after pass 0 is dropped, never fatal.
  *
  * Verified on Chrome 159 (see public/shaders/filters/README.md): both
  * `content="drawable"` and `layoutsubtree` must be set, and the first
@@ -59,6 +73,16 @@ export type FilterStatus =
   | { state: "running"; filter: string }
   | { state: "passthrough"; reason: string };
 
+/* ---------- the loading swell ---------- */
+
+/** module-level: App holds this true while connecting/forging/sending */
+let loadingWanted = false;
+
+/** raise or lower the engine's loading swell (dreamwave reads u_loading) */
+export function setShaderLoading(on: boolean) {
+  loadingWanted = on;
+}
+
 /* ---------- knobs ---------- */
 
 /**
@@ -68,8 +92,8 @@ export type FilterStatus =
  *
  * name, default, min..max, optional human label. The engine parses these
  * after fetching the .frag, uploads them every frame, and the panel gives
- * each one a slider. Values persist to localStorage and a presets file can
- * override the defaults (see loadPresets).
+ * each one a slider. Values persist to localStorage per pass and a presets
+ * file can override the defaults (see loadPresets).
  */
 export type Knob = {
   name: string;
@@ -78,6 +102,8 @@ export type Knob = {
   min: number;
   max: number;
   step: number;
+  /** the pass this knob belongs to (set when the chain is flattened) */
+  pass?: string;
 };
 
 const KNOB_RE = /^\s*\/\/\s*@knob\s+([A-Za-z_]\w*)\s+(-?[\d.]+)\s+(-?[\d.]+)\.\.\s*(-?[\d.]+)(?:\s+(.*?))?\s*$/gm;
@@ -174,18 +200,38 @@ declare global {
   }
 }
 
+/** the default chain — the house look, always on unless ?nofilter */
+const DEFAULT_CHAIN = ["crt", "dreamwave"];
+
+/** one link in the chain: a compiled filter and its render target */
+type Pass = {
+  name: string;
+  prog: WebGLProgram;
+  uniforms: Record<string, WebGLUniformLocation | null>;
+  knobLocs: Record<string, WebGLUniformLocation | null>;
+  knobs: Knob[];
+  knobValues: Record<string, number>;
+  /** non-null when the shader declares `uniform float u_loading` */
+  loadingLoc: WebGLUniformLocation | null;
+  /** null on the last pass (draws to the screen); others render here */
+  fbo: WebGLFramebuffer | null;
+  /** the buffer the next pass samples; null on the last pass */
+  outTex: WebGLTexture | null;
+};
+
 class ShaderFilterEngine {
   private dom: FilterDom;
   private gl: WebGL2RenderingContext | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
-  private prog: WebGLProgram | null = null;
+  /** the DOM raster, re-uploaded every frame — pass 0's input */
   private tex: WebGLTexture | null = null;
-  private uniforms: Record<string, WebGLUniformLocation | null> = {};
-  private filterName = "overlay-test";
+  private passes: Pass[] = [];
+  private chainNames: string[] = DEFAULT_CHAIN;
+  /** 0..1 swell toward loadingWanted, smoothed so effects dissolve */
+  private loadingAmt = 0;
+  /** ?filter=<name> previews force the swell to 1 (standalone testing) */
+  private forceLoading: number | null = null;
   private bgColor: [number, number, number] = [0.055, 0.059, 0.075];
-  private knobs: Knob[] = [];
-  private knobValues: Record<string, number> = {};
-  private knobLocs: Record<string, WebGLUniformLocation | null> = {};
   private presets: Record<string, Record<string, number>> = {};
   private onKnobsCb: ((knobs: Knob[], values: Record<string, number>) => void) | null = null;
 
@@ -210,9 +256,11 @@ class ShaderFilterEngine {
     this.onKnobsCb = onKnobs ?? null;
     const q = new URLSearchParams(window.location.search);
     const name = q.get("filter");
-    // opt-in only: no ?filter= in the URL means the engine never boots
-    if (!name) this.eject("no ?filter= param — opt-in via ?filter=<name>");
-    this.filterName = name ?? "";
+    // default chain when no param; ?filter=<name> previews a single filter
+    this.chainNames = name ? [name] : DEFAULT_CHAIN;
+    if (name) this.forceLoading = 1;
+    // the pill remembers the on/off across reloads (default: on)
+    this.enabled = localStorage.getItem("shaders:enabled") !== "0";
   }
 
   /** mount the canvases, boot GL, start the loop */
@@ -251,12 +299,14 @@ class ShaderFilterEngine {
     );
 
     this.buildTexture();
+    this.syncSize();
     this.presets = await loadPresets();
     if (this.disposed || this.ejected) return;
-    this.loadAndCompile(this.fragUrlFor(this.filterName))
+    this.buildChain()
       .then((ok) => {
-        if (!ok) return; // eject already fired
-        this.statusCb?.({ state: "running", filter: this.filterName });
+        if (!ok || this.disposed || this.ejected) return; // eject already fired
+        this.statusCb?.({ state: "running", filter: this.chainLabel() });
+        this.emitKnobs();
         this.start();
       })
       .catch(() => this.eject("filter load failed"));
@@ -265,23 +315,177 @@ class ShaderFilterEngine {
     window.addEventListener("resize", this.onResize);
   }
 
-  private fragUrl() {
-    return `/shaders/filters/${encodeURIComponent(this.filterName)}.frag`;
-  }
-
-  /** hot-swap to another .frag by name in /shaders/filters/ */
-  async setFilter(name: string) {
-    if (this.ejected) return;
-    const ok = await this.loadAndCompile(this.fragUrlFor(name));
-    if (ok) {
-      this.filterName = name;
-      this.statusCb?.({ state: "running", filter: name });
-      this.start();
-    }
+  private chainLabel() {
+    return this.chainNames.length > 1 ? this.chainNames.join(" + ") : (this.chainNames[0] ?? "");
   }
 
   private fragUrlFor(name: string) {
     return `/shaders/filters/${encodeURIComponent(name)}.frag`;
+  }
+
+  /** compile every pass in the chain; a dead pass >0 is dropped, pass 0 is fatal */
+  private async buildChain(): Promise<boolean> {
+    for (let i = 0; i < this.chainNames.length; i++) {
+      const name = this.chainNames[i];
+      const pass = await this.compilePass(name);
+      if (pass) {
+        this.passes.push(pass);
+      } else if (i === 0) {
+        return false; // compilePass already ejected (or used the fallback)
+      } else {
+        console.warn(`[shader-filter] dropping "${name}" from the chain — continuing without it`);
+      }
+    }
+    if (this.passes.length === 0) {
+      this.eject("no filters could be loaded");
+      return false;
+    }
+    this.setupTargets();
+    return true;
+  }
+
+  /** fetch + compile one .frag into a Pass (no render target yet) */
+  private async compilePass(name: string): Promise<Pass | null> {
+    let src: string;
+    try {
+      const res = await fetch(this.fragUrlFor(name));
+      if (!res.ok) throw new Error(String(res.status));
+      src = await res.text();
+    } catch {
+      if (name === "overlay-test") src = FALLBACK_FRAG;
+      else {
+        // pass 0 missing is fatal; the caller decides (drop vs eject)
+        if (this.passes.length === 0) this.eject(`filter "${name}" not found`);
+        return null;
+      }
+    }
+    const gl = this.gl;
+    if (!gl) return null;
+
+    const compile = (type: number, source: string) => {
+      const sh = gl.createShader(type)!;
+      gl.shaderSource(sh, source);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        console.warn("[shader-filter]", gl.getShaderInfoLog(sh));
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl.FRAGMENT_SHADER, src);
+    if (!vs || !fs) {
+      if (this.passes.length === 0) this.eject("shader compile failed");
+      return null;
+    }
+    const prog = gl.createProgram()!;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.warn("[shader-filter]", gl.getProgramInfoLog(prog));
+      if (this.passes.length === 0) this.eject("shader link failed");
+      return null;
+    }
+    gl.useProgram(prog);
+
+    // knobs: declared in the .frag header, overridden by presets file,
+    // then by localStorage tweaks (live panel edits)
+    const knobs = parseKnobs(src);
+    const saved = storeLoad(`shader-knobs:${name}`);
+    const preset = this.presets[name] ?? {};
+    const knobValues: Record<string, number> = {};
+    const knobLocs: Record<string, WebGLUniformLocation | null> = {};
+    for (const k of knobs) {
+      const v = saved?.[k.name] ?? preset[k.name] ?? k.def;
+      knobValues[k.name] = Math.min(k.max, Math.max(k.min, v));
+      knobLocs[k.name] = gl.getUniformLocation(prog, k.name);
+    }
+
+    return {
+      name,
+      prog,
+      uniforms: {
+        u_scene: gl.getUniformLocation(prog, "u_scene"),
+        u_res: gl.getUniformLocation(prog, "u_res"),
+        u_time: gl.getUniformLocation(prog, "u_time"),
+        u_intensity: gl.getUniformLocation(prog, "u_intensity"),
+        u_flip: gl.getUniformLocation(prog, "u_flip"),
+        u_bg: gl.getUniformLocation(prog, "u_bg"),
+      },
+      knobLocs,
+      knobs,
+      knobValues,
+      loadingLoc: gl.getUniformLocation(prog, "u_loading"),
+      fbo: null,
+      outTex: null,
+    };
+  }
+
+  /** offscreen buffers for every pass but the last (which draws to screen) */
+  private setupTargets() {
+    const gl = this.gl!;
+    const w = Math.max(1, this.dom.filterCanvas.width);
+    const h = Math.max(1, this.dom.filterCanvas.height);
+    for (let i = 0; i < this.passes.length - 1; i++) {
+      const p = this.passes[i];
+      p.outTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, p.outTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      p.fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, p.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p.outTex, 0);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(this.passes[0].prog);
+    gl.uniform1i(this.passes[0].uniforms.u_scene, 0);
+  }
+
+  /* ----- knobs ----- */
+
+  /** live slider drag — updates the pass uniform and remembers the tweak */
+  setKnob(pass: string, name: string, value: number) {
+    const p = this.passes.find((pp) => pp.name === pass);
+    if (!p) return;
+    p.knobValues[name] = value;
+    storeSave(`shader-knobs:${pass}`, p.knobValues);
+  }
+
+  /** restore one knob to its declared default */
+  resetKnob(pass: string, name: string) {
+    const p = this.passes.find((pp) => pp.name === pass);
+    const k = p?.knobs.find((kk) => kk.name === name);
+    if (p && k) this.setKnob(pass, name, k.def);
+  }
+
+  /** reset every knob of every pass in the chain */
+  resetAllKnobs() {
+    for (const p of this.passes) for (const k of p.knobs) this.setKnob(p.name, k.name, k.def);
+  }
+
+  /** flatten the chain for the panel; values keyed "pass.knob" */
+  private emitKnobs() {
+    const flat: Knob[] = [];
+    const values: Record<string, number> = {};
+    for (const p of this.passes) {
+      for (const k of p.knobs) {
+        flat.push({ ...k, pass: p.name });
+        values[`${p.name}.${k.name}`] = p.knobValues[k.name];
+      }
+    }
+    this.onKnobsCb?.(flat, values);
+  }
+
+  /** the panel's "copy config" payload — paste this back to the agent */
+  exportConfig(): string {
+    const knobs: Record<string, Record<string, number>> = {};
+    for (const p of this.passes) knobs[p.name] = { ...p.knobValues };
+    return JSON.stringify({ chain: this.chainNames, knobs }, null, 2);
   }
 
   setEnabled(on: boolean) {
@@ -290,39 +494,6 @@ class ShaderFilterEngine {
       this.dom.filterCanvas.style.display = "";
       this.start();
     }
-  }
-
-  /* ----- knobs ----- */
-
-  /** live slider drag — updates the uniform and remembers the tweak */
-  setKnob(name: string, value: number) {
-    this.knobValues[name] = value;
-    storeSave(`shader-knobs:${this.filterName}`, this.knobValues);
-  }
-
-  /** restore one knob to its declared default */
-  resetKnob(name: string) {
-    const k = this.knobs.find((kk) => kk.name === name);
-    if (!k) return;
-    this.setKnob(name, k.def);
-  }
-
-  /** reset every knob of the current filter */
-  resetAllKnobs() {
-    for (const k of this.knobs) this.setKnob(k.name, k.def);
-  }
-
-  /** the panel's "copy config" payload — paste this back to the agent */
-  exportConfig(): string {
-    return JSON.stringify({ filter: this.filterName, knobs: this.knobValues }, null, 2);
-  }
-
-  get knobList() {
-    return this.knobs;
-  }
-
-  get currentKnobValues() {
-    return this.knobValues;
   }
 
   /** give up on filtering: remove canvases, plain DOM carries the page */
@@ -351,85 +522,6 @@ class ShaderFilterEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  private async loadAndCompile(url: string): Promise<boolean> {
-    let src: string;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(String(res.status));
-      src = await res.text();
-    } catch {
-      if (this.filterName === "overlay-test") src = FALLBACK_FRAG;
-      else {
-        this.eject(`filter "${this.filterName}" not found`);
-        return false;
-      }
-    }
-    // knobs: declared in the .frag header, overridden by presets file,
-    // then by localStorage tweaks (live panel edits)
-    this.knobs = parseKnobs(src);
-    const saved = storeLoad(`shader-knobs:${this.filterName}`);
-    const preset = this.presets[this.filterName] ?? {};
-    this.knobValues = {};
-    for (const k of this.knobs) {
-      const v = saved?.[k.name] ?? preset[k.name] ?? k.def;
-      this.knobValues[k.name] = Math.min(k.max, Math.max(k.min, v));
-    }
-    this.onKnobsCb?.(this.knobs, this.knobValues);
-
-    const gl = this.gl;
-    if (!gl) return false;
-
-    const compile = (type: number, source: string) => {
-      const sh = gl.createShader(type)!;
-      gl.shaderSource(sh, source);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        console.warn("[shader-filter]", gl.getShaderInfoLog(sh));
-        gl.deleteShader(sh);
-        return null;
-      }
-      return sh;
-    };
-    const vs = compile(gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl.FRAGMENT_SHADER, src);
-    if (!vs || !fs) {
-      this.eject("shader compile failed");
-      return false;
-    }
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      console.warn("[shader-filter]", gl.getProgramInfoLog(prog));
-      this.eject("shader link failed");
-      return false;
-    }
-    if (this.prog) gl.deleteProgram(this.prog);
-    this.prog = prog;
-    gl.useProgram(prog);
-    this.uniforms = {
-      u_scene: gl.getUniformLocation(prog, "u_scene"),
-      u_res: gl.getUniformLocation(prog, "u_res"),
-      u_time: gl.getUniformLocation(prog, "u_time"),
-      u_intensity: gl.getUniformLocation(prog, "u_intensity"),
-      u_flip: gl.getUniformLocation(prog, "u_flip"),
-      u_bg: gl.getUniformLocation(prog, "u_bg"),
-    };
-    gl.uniform1i(this.uniforms.u_scene, 0);
-    gl.uniform1f(this.uniforms.u_flip, 0.0); // flip handled at upload
-    gl.uniform3f(this.uniforms.u_bg, ...this.bgColor);
-    // knob locations — a missing uniform just yields null and is skipped
-    this.knobLocs = {};
-    for (const k of this.knobs) {
-      if (gl.getUniformLocation(prog, k.name) === null && !src.includes(k.name)) {
-        console.warn(`[shader-filter] knob ${k.name} declared but not used in ${this.filterName}.frag`);
-      }
-      this.knobLocs[k.name] = gl.getUniformLocation(prog, k.name);
-    }
-    return true;
-  }
-
   /* ----- per-frame work ----- */
 
   private onResize = () => {
@@ -445,6 +537,7 @@ class ShaderFilterEngine {
     const { captureCanvas, filterCanvas } = this.dom;
     const w = Math.max(1, Math.round(window.innerWidth * this.dpr));
     const h = Math.max(1, Math.round(window.innerHeight * this.dpr));
+    let resized = false;
     if (captureCanvas.width !== w || captureCanvas.height !== h) {
       captureCanvas.width = w;
       captureCanvas.height = h;
@@ -452,11 +545,21 @@ class ShaderFilterEngine {
     if (filterCanvas.width !== w || filterCanvas.height !== h) {
       filterCanvas.width = w;
       filterCanvas.height = h;
-      this.gl?.viewport(0, 0, w, h);
+      resized = true;
+    }
+    // keep the offscreen chain buffers at the canvas size
+    if (resized && this.gl && this.passes.length > 0) {
+      const gl = this.gl;
+      gl.viewport(0, 0, w, h);
+      for (const p of this.passes) {
+        if (!p.outTex) continue;
+        gl.bindTexture(gl.TEXTURE_2D, p.outTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      }
     }
   }
 
-  /** raster the stage into the capture canvas, upload as u_scene */
+  /** raster the stage into the capture canvas, upload as pass 0's u_scene */
   private capture() {
     const { captureCanvas, stage } = this.dom;
     try {
@@ -489,19 +592,41 @@ class ShaderFilterEngine {
     this.intensity += (target - this.intensity) * 0.14;
     if (Math.abs(this.intensity - target) < 0.004) this.intensity = target;
 
+    // the loading swell eases in and out so effects dissolve, not snap
+    if (this.forceLoading === null) {
+      const loadTarget = loadingWanted ? 1 : 0;
+      this.loadingAmt += (loadTarget - this.loadingAmt) * 0.08;
+      if (Math.abs(this.loadingAmt - loadTarget) < 0.004) this.loadingAmt = loadTarget;
+    }
+
     this.syncSize();
     this.capture();
 
     const gl = this.gl!;
-    gl.uniform2f(this.uniforms.u_res, this.dom.filterCanvas.width, this.dom.filterCanvas.height);
-    gl.uniform1f(this.uniforms.u_time, (performance.now() - this.t0) * 0.001);
-    gl.uniform1f(this.uniforms.u_intensity, this.intensity);
-    for (const k of this.knobs) {
-      const loc = this.knobLocs[k.name];
-      if (loc) gl.uniform1f(loc, this.knobValues[k.name]);
+    const w = this.dom.filterCanvas.width;
+    const h = this.dom.filterCanvas.height;
+    const now = (performance.now() - this.t0) * 0.001;
+    const loading = this.forceLoading ?? this.loadingAmt;
+
+    for (let i = 0; i < this.passes.length; i++) {
+      const p = this.passes[i];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, p.fbo); // null on the last pass → screen
+      gl.useProgram(p.prog);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, i === 0 ? this.tex : this.passes[i - 1].outTex);
+      gl.uniform2f(p.uniforms.u_res, w, h);
+      gl.uniform1f(p.uniforms.u_time, now);
+      gl.uniform1f(p.uniforms.u_intensity, this.intensity);
+      gl.uniform1f(p.uniforms.u_flip, 0.0); // flip handled at upload
+      gl.uniform3f(p.uniforms.u_bg, ...this.bgColor);
+      if (p.loadingLoc) gl.uniform1f(p.loadingLoc, loading);
+      for (const k of p.knobs) {
+        const loc = p.knobLocs[k.name];
+        if (loc) gl.uniform1f(loc, p.knobValues[k.name]);
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // faded fully out → hide the canvas (the live DOM shows through) and
     // stop the loop; setEnabled(true) unhides and restarts
@@ -514,7 +639,7 @@ class ShaderFilterEngine {
   };
 
   private start() {
-    if (this.running || this.ejected || this.disposed || !this.gl || !this.prog) return;
+    if (this.running || this.ejected || this.disposed || !this.gl || this.passes.length === 0) return;
     this.running = true;
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -530,6 +655,13 @@ class ShaderFilterEngine {
     this.stop();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("resize", this.onResize);
+    // free the chain's offscreen targets
+    if (this.gl) {
+      for (const p of this.passes) {
+        if (p.fbo) this.gl.deleteFramebuffer(p.fbo);
+        if (p.outTex) this.gl.deleteTexture(p.outTex);
+      }
+    }
     this.dom.captureCanvas.remove();
     this.dom.filterCanvas.remove();
     // if we never ejected, keep the stage in the body for the portal
@@ -546,13 +678,12 @@ export default function ShaderFilter({
   children: ReactNode;
   showStatus?: boolean;
 }) {
-  // opt-in gate: the engine runs only with `?filter=<name>`; `?nofilter`
-  // also forces plain UI. No param — no canvases, no GL, no status pill.
-  const bypass =
-    !new URLSearchParams(window.location.search).get("filter") ||
-    new URLSearchParams(window.location.search).has("nofilter");
+  // `?nofilter` is the kill switch; anything else boots the default chain
+  // (crt + dreamwave) or a single-filter preview via `?filter=<name>`.
+  const bypass = new URLSearchParams(window.location.search).has("nofilter");
   const [status, setStatus] = useState<FilterStatus>({ state: "loading" });
-  const [on, setOn] = useState(true);
+  // the pill remembers the on/off across reloads (engine checks the same key)
+  const [on, setOn] = useState(() => localStorage.getItem("shaders:enabled") !== "0");
   const [knobs, setKnobs] = useState<Knob[]>([]);
   const [values, setValues] = useState<Record<string, number>>({});
   const [panelOpen, setPanelOpen] = useState(false);
@@ -580,10 +711,10 @@ export default function ShaderFilter({
 
   const label =
     status.state === "running"
-      ? `filter: ${status.filter}`
+      ? `shaders: ${status.filter}`
       : status.state === "passthrough"
         ? `passthrough — ${status.reason}`
-        : "filter loading…";
+        : "shaders loading…";
 
   const copyConfig = () => {
     const text = engineRef.current?.exportConfig() ?? "";
@@ -607,10 +738,16 @@ export default function ShaderFilter({
             onClick={() => {
               const next = !on;
               setOn(next);
+              // remember the choice across reloads
+              try {
+                localStorage.setItem("shaders:enabled", next ? "1" : "0");
+              } catch {
+                /* private mode */
+              }
               engineRef.current?.setEnabled(next);
             }}
           >
-            {on ? "filter on" : "filter off"}
+            {on ? "shaders on" : "shaders off"}
           </button>
           {knobs.length > 0 && (
             <button className="btn subtle" onClick={() => setPanelOpen(!panelOpen)}>
@@ -621,25 +758,34 @@ export default function ShaderFilter({
       )}
       {showStatus && panelOpen && knobs.length > 0 && (
         <div className="filter-knobs">
-          <div className="filter-knobs-head machine">knobs — {status.state === "running" ? status.filter : ""}</div>
-          {knobs.map((k) => (
-            <label key={k.name} className="filter-knob">
-              <span className="filter-knob-label">{k.label}</span>
-              <input
-                type="range"
-                min={k.min}
-                max={k.max}
-                step={k.step}
-                value={values[k.name] ?? k.def}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setValues((prev) => ({ ...prev, [k.name]: v }));
-                  engineRef.current?.setKnob(k.name, v);
-                }}
-              />
-              <span className="filter-knob-value machine">{(values[k.name] ?? k.def).toFixed(2)}</span>
-            </label>
-          ))}
+          <div className="filter-knobs-head machine">
+            knobs — {status.state === "running" ? status.filter : ""}
+          </div>
+          {knobs.map((k) => {
+            const key = `${k.pass}.${k.name}`;
+            const multi = status.state === "running" && status.filter.includes(" + ");
+            return (
+              <label key={key} className="filter-knob">
+                <span className="filter-knob-label">
+                  {multi ? `${k.pass} · ` : ""}
+                  {k.label}
+                </span>
+                <input
+                  type="range"
+                  min={k.min}
+                  max={k.max}
+                  step={k.step}
+                  value={values[key] ?? k.def}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setValues((prev) => ({ ...prev, [key]: v }));
+                    engineRef.current?.setKnob(k.pass ?? "", k.name, v);
+                  }}
+                />
+                <span className="filter-knob-value machine">{(values[key] ?? k.def).toFixed(2)}</span>
+              </label>
+            );
+          })}
           <div className="filter-knobs-foot">
             <button className="btn subtle" onClick={() => engineRef.current?.resetAllKnobs()}>
               reset
