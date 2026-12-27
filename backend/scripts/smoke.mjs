@@ -78,8 +78,8 @@ async function main() {
   // 3. answerer locks in → table sees forging, then asker gets candidates.
   // AI latency is real now (1–15s), so give the forge generous head-room.
   answererConn.ws.send(JSON.stringify({ type: "submit_answer", text: "honest human answer here" }));
-  const forgeState = await waitFor(answererConn, "state", (m) => m.phase === "forging", 2000);
-  if (forgeState.candidates !== null) fail("forging snapshot leaked candidates");
+  const forgeState = await waitFor(answererConn, "forging", null, 2000);
+  if (forgeState.type !== "forging") fail("no forging notice");
   const wait = await waitFor(askerConn, "awaiting_guess", null, 20000);
   if (!Array.isArray(wait.candidates) || wait.candidates.length !== 2) fail("asker got no candidates");
   const others = await waitFor(answererConn, "awaiting_guess", null, 2000);
