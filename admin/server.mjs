@@ -32,18 +32,25 @@ const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec(`
   CREATE TABLE IF NOT EXISTS questions (
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    day  TEXT NOT NULL,
-    text TEXT NOT NULL,
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    day       TEXT NOT NULL,
+    text      TEXT NOT NULL,
+    text_zh   TEXT,
     UNIQUE (day, text)
   );
   CREATE TABLE IF NOT EXISTS roasts (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind    TEXT NOT NULL CHECK (kind IN ('hit', 'miss')),
-    text    TEXT NOT NULL UNIQUE,
-    used_at INTEGER
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind     TEXT NOT NULL CHECK (kind IN ('hit', 'miss')),
+    text     TEXT NOT NULL UNIQUE,
+    text_zh  TEXT,
+    used_at  INTEGER
   );
 `);
+// older DBs: add the zh column if a previous schema shipped without it
+const hasCol = (table, col) =>
+  db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+if (!hasCol("questions", "text_zh")) db.exec(`ALTER TABLE questions ADD COLUMN text_zh TEXT`);
+if (!hasCol("roasts", "text_zh")) db.exec(`ALTER TABLE roasts ADD COLUMN text_zh TEXT`);
 
 const localDay = () => {
   const d = new Date();
@@ -53,8 +60,8 @@ const localDay = () => {
 
 // Same shape as the game's store.ts — one schema, two processes.
 const state = () => ({
-  questions: db.prepare("SELECT id, day, text FROM questions ORDER BY day DESC, id DESC").all(),
-  roasts: db.prepare("SELECT id, kind, text, used_at FROM roasts ORDER BY kind, id").all(),
+  questions: db.prepare("SELECT id, day, text, text_zh FROM questions ORDER BY day DESC, id DESC").all(),
+  roasts: db.prepare("SELECT id, kind, text, text_zh, used_at FROM roasts ORDER BY kind, id").all(),
   stats: {
     questions: db.prepare("SELECT COUNT(*) n FROM questions").get().n,
     today: db.prepare("SELECT COUNT(*) n FROM questions WHERE day = ?").get(localDay()).n,
@@ -146,9 +153,21 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       const text = String(body.text ?? "").trim().slice(0, 300);
       if (!text) return sendJson(res, 400, { error: "text is required" });
+      const textZh = body.text_zh ? String(body.text_zh).trim().slice(0, 300) : null;
       const day =
         typeof body.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : localDay();
-      db.prepare("INSERT OR IGNORE INTO questions (day, text) VALUES (?, ?)").run(day, text);
+      db.prepare("INSERT OR IGNORE INTO questions (day, text, text_zh) VALUES (?, ?, ?)").run(day, text, textZh);
+      return sendJson(res, 200, { ok: true, ...state() });
+    }
+
+    // fill in / update the zh translation of an existing question
+    const qZh = pathname.match(/^\/api\/questions\/(\d+)\/zh$/);
+    if (qZh && method === "POST") {
+      const body = await readBody(req);
+      const textZh = String(body.text_zh ?? "").trim().slice(0, 300);
+      if (!textZh) return sendJson(res, 400, { error: "text_zh is required" });
+      const r = db.prepare("UPDATE questions SET text_zh = ? WHERE id = ?").run(textZh, Number(qZh[1]));
+      if (r.changes === 0) return sendJson(res, 404, { error: "no such question" });
       return sendJson(res, 200, { ok: true, ...state() });
     }
 
@@ -164,7 +183,19 @@ const server = createServer(async (req, res) => {
       const kind = body.kind === "hit" ? "hit" : body.kind === "miss" ? "miss" : null;
       const text = String(body.text ?? "").trim().slice(0, 300);
       if (!kind || !text) return sendJson(res, 400, { error: "kind (hit|miss) and text are required" });
-      db.prepare("INSERT OR IGNORE INTO roasts (kind, text) VALUES (?, ?)").run(kind, text);
+      const textZh = body.text_zh ? String(body.text_zh).trim().slice(0, 300) : null;
+      db.prepare("INSERT OR IGNORE INTO roasts (kind, text, text_zh) VALUES (?, ?, ?)").run(kind, text, textZh);
+      return sendJson(res, 200, { ok: true, ...state() });
+    }
+
+    // fill in / update the zh translation of an existing roast
+    const rZh = pathname.match(/^\/api\/roasts\/(\d+)\/zh$/);
+    if (rZh && method === "POST") {
+      const body = await readBody(req);
+      const textZh = String(body.text_zh ?? "").trim().slice(0, 300);
+      if (!textZh) return sendJson(res, 400, { error: "text_zh is required" });
+      const r = db.prepare("UPDATE roasts SET text_zh = ? WHERE id = ?").run(textZh, Number(rZh[1]));
+      if (r.changes === 0) return sendJson(res, 404, { error: "no such roast" });
       return sendJson(res, 200, { ok: true, ...state() });
     }
 

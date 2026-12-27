@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   GamePhase,
+  Lang,
   PlayerPublic,
   Reveal,
   Role,
   ServerMessage,
 } from "./protocol.js";
 import { play } from "./sfx";
+import { loadLang, saveLang } from "./i18n";
 
 export interface PlayerInfo {
   id: string;
@@ -28,6 +30,8 @@ export type RoomPhase = "idle" | "connecting" | "in_room" | "error";
 export function useRoom() {
   const wsRef = useRef<WebSocket | null>(null);
   const [phase, setPhase] = useState<RoomPhase>("idle");
+  /** lobby language choice — sent with every join, remembered in localStorage */
+  const [uiLang, setUiLang] = useState<Lang>(() => loadLang());
   const [error, setError] = useState<string | null>(null);
   /** set when the server rejects the join — onclose then skips reconnecting */
   const fatalRef = useRef(false);
@@ -45,6 +49,8 @@ export function useRoom() {
   const [question, setQuestion] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<Candidates | null>(null);
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  /** the room's language — locked server-side on first join, echoed in "joined" */
+  const [lang, setLang] = useState<Lang>("en");
 
   const handle = useCallback((msg: ServerMessage) => {
     switch (msg.type) {      case "joined": {
@@ -52,6 +58,7 @@ export function useRoom() {
         setRoomCode(msg.room);
         setYou(msg.you);
         setPlayers(msg.players);
+        setLang(msg.lang);
         // session memory (F27): only a *successful* join is remembered, so a
         // typo'd or dead code never becomes a fake "rejoin" offer
         if (pendingSessionRef.current) {
@@ -147,9 +154,10 @@ export function useRoom() {
    * offer one-tap rejoin. URL ?room=CODE (F1) prefills the code.
    */
   const connect = useCallback(
-    (code: string, name: string, opts: { isReconnect?: boolean } = {}) => {
+    (code: string, name: string, opts: { isReconnect?: boolean; lang?: Lang } = {}) => {
       setError(null);
       fatalRef.current = false;
+      const lang = opts.lang ?? uiLang;
 
       if (!opts.isReconnect) {
         // A fresh join flips the UI to the connecting screen; a reconnect
@@ -163,7 +171,7 @@ export function useRoom() {
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
-      ws.onopen = () => ws.send(JSON.stringify({ type: "join", room: code, name }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: "join", room: code, name, lang }));
       ws.onmessage = (ev) => {
         try {
           handle(JSON.parse(String(ev.data)));
@@ -201,7 +209,7 @@ export function useRoom() {
       };
       return ws;
     },
-    [handle],
+    [handle, uiLang],
   );
 
   // Refs so reconnect closures see the latest callbacks without re-subscribing.
@@ -224,20 +232,20 @@ export function useRoom() {
 
   /** Creates a room via REST, then joins over WS. */
   const createAndJoin = useCallback(
-    async (name: string) => {
+    async (name: string, lang?: Lang) => {
       setError(null);
       try {
         const res = await fetch("/api/rooms", { method: "POST" });
         if (!res.ok) throw new Error("couldn't create a room — try again");
         const { code } = (await res.json()) as { code: string };
         reconnectAttemptsRef.current = 0;
-        connect(code, name);
+        connect(code, name, { lang });
       } catch (e) {
         setError((e as Error).message);
         setPhase("error");
       }
     },
-    [connect],
+    [connect, uiLang],
   );
 
   /** One-tap rejoin from the lobby: seat kept server-side for 30 min. */
@@ -323,6 +331,14 @@ export function useRoom() {
     candidates,
     reveal,
     history,
+    /** in-room language (server-locked) — UI strings key off this */
+    lang,
+    /** lobby language preference + toggle */
+    uiLang,
+    setUiLang: (l: Lang) => {
+      saveLang(l);
+      setUiLang(l);
+    },
     createAndJoin,
     lastSession,
     connect,

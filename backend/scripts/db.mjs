@@ -22,12 +22,14 @@ const cmd = args[0];
 const usage = (code = 1) => {
   console.log(`usage: npm run db <command> [args]
 
-  add-question "<text>" [--day YYYY-MM-DD]   add a question (default day: today)
-  add-roast <hit|miss> "<text>"              add a reveal quip ('hit' = asker was right)
-  ls [questions|roasts]                      list content (today's questions marked)
-  rm-question <id>                           remove a question by id
-  rm-roast <id>                              remove a roast by id
-  stats                                      counts per day / per kind`);
+  add-question "<text>" [--zh "<中文>"] [--day YYYY-MM-DD]   add a question (default day: today)
+  add-roast <hit|miss> "<text>" [--zh "<中文>"]              add a reveal quip ('hit' = asker was right)
+  set-zh question <id> "<中文>"                              fill in a question's zh translation
+  set-zh roast <id> "<中文>"                                 fill in a roast's zh translation
+  ls [questions|roasts]                                      list content (today's questions marked)
+  rm-question <id>                                           remove a question by id
+  rm-roast <id>                                              remove a roast by id
+  stats                                                      counts per day / per kind`);
   process.exit(code);
 };
 
@@ -76,6 +78,17 @@ let day = today();
     args.splice(i, 2);
   }
 }
+
+// --zh "<中文>" — optional translation on add-commands
+let zh;
+{
+  const i = args.indexOf("--zh");
+  if (i !== -1) {
+    if (!args[i + 1]) usage();
+    zh = args[i + 1];
+    args.splice(i, 2);
+  }
+}
 const rest = args.slice(1).filter((a) => a !== "");
 
 // --- commands ----------------------------------------------------------------
@@ -84,8 +97,8 @@ switch (cmd) {
   case "add-question": {
     const text = rest.join(" ").trim();
     if (!text) usage();
-    store.addQuestion(text, day);
-    console.log(`added question for ${day}: ${text}`);
+    store.addQuestion(text, day, zh);
+    console.log(`added question for ${day}: ${text}${zh ? ` / ${zh}` : ""}`);
     break;
   }
   case "add-roast": {
@@ -93,8 +106,17 @@ switch (cmd) {
     const text = rest.slice(1).join(" ").trim();
     if (kind !== "hit" && kind !== "miss") usage();
     if (!text) usage();
-    store.addRoast(kind, text);
-    console.log(`added ${kind} roast: ${text}`);
+    store.addRoast(kind, text, zh);
+    console.log(`added ${kind} roast: ${text}${zh ? ` / ${zh}` : ""}`);
+    break;
+  }
+  case "set-zh": {
+    const what = rest[0];
+    const id = Number(rest[1]);
+    const textZh = rest.slice(2).join(" ").trim();
+    if ((what !== "question" && what !== "roast") || !Number.isInteger(id) || !textZh) usage();
+    const ok = what === "question" ? store.setQuestionZh(id, textZh) : store.setRoastZh(id, textZh);
+    console.log(ok ? `zh set on ${what} ${id}: ${textZh}` : `no ${what} ${id}`);
     break;
   }
   case "ls": {
@@ -103,11 +125,13 @@ switch (cmd) {
       const t = today();
       for (const q of store.listQuestions()) {
         console.log(`${String(q.id).padStart(4)}  ${q.day === t ? "*" : " "} ${q.day}  ${q.text}`);
+        if (q.text_zh) console.log(`                          ↳ ${q.text_zh}`);
       }
       console.log("\n(* = today)  add: npm run db add-question \"text\"");
     } else if (what === "roasts") {
       for (const r of store.listRoasts()) {
         console.log(`${String(r.id).padStart(4)}  ${r.kind.padEnd(4)}  ${r.text}`);
+        if (r.text_zh) console.log(`                    ↳ ${r.text_zh}`);
       }
       console.log("\nadd: npm run db add-roast <hit|miss> \"text\"");
     } else {

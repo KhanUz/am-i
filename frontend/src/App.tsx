@@ -9,7 +9,7 @@ import { play, isMuted, setMuted, onMuteChange } from "./sfx";
 const SLOT_LETTERS = "ABCDEFGH";
 
 /** The dashed code pill — click to copy the room code (F26: one share action). */
-function CodePill({ code }: { code: string | null }) {
+function CodePill({ code, hint, copied: copiedLabel }: { code: string | null; hint: string; copied: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
@@ -54,42 +54,37 @@ function CodePill({ code }: { code: string | null }) {
     <button
       className={`code-pill ${copied ? "copied" : ""}`}
       onClick={copy}
-      title="click to copy room code"
+      title={hint}
     >
-      {copied ? "copied" : code}
+      {copied ? copiedLabel : code}
     </button>
   );
 }
 
 /** (removed — the code pill is the single share affordance, F26) */
 
-const ROLE_TEXT: Record<string, { label: string; hint: string }> = {
-  asker: { label: "the caller", hint: "call the bluff" },
-  answerer: { label: "the hand", hint: "play it straight" },
-  spectator: { label: "the rail", hint: "watch the action" },
-};
+import { STRINGS, type Lang, type Strings } from "./i18n";
 
-/** The house small-talks while the room fills. Index by seat count. */
-const WAITING_LINES = [
-  "the house waits. the house is patient.",
-  "one seat taken. the house has already started a file.",
-  "two of you. that's a game. the house is dealing.",
-  "three. the house likes a full table — more to learn.",
-  "four. the house is shuffling its questions.",
-  "full table. the house is going to enjoy this.",
-];
+/** Language toggle for the lobby — rooms lock their language on first join. */
+function LangToggle({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => void }) {
+  return (
+    <div className="lang-toggle" role="group" aria-label="language">
+      {(["en", "zh"] as Lang[]).map((l) => (
+        <button
+          key={l}
+          className={`lang-opt ${lang === l ? "on" : ""}`}
+          onClick={() => onChange(l)}
+          aria-pressed={lang === l}
+        >
+          {l === "en" ? "EN" : "中文"}
+        </button>
+      ))}
+    </div>
+  );
+}
 
-/** Lines for the moments where the table waits on one person. */
-const TABLE_WAIT_LINES = {
-  answerer: "the house reads every word. take your time.",
-  asker: "several answers on the table. only one is theirs. the house knows which.",
-  locked: "locked in. the house is watching the caller's eyes.",
-  deciding: "the answers are in. the house savors this part.",
-  forging: "the house is writing. it has read every word you've ever dealt it.",
-};
-
-function RoleBadge({ role }: { role: string }) {
-  const r = ROLE_TEXT[role] ?? ROLE_TEXT.spectator;
+function RoleBadge({ role, t }: { role: string; t: Strings }) {
+  const r = (t.roles as Record<string, { label: string; hint: string }>)[role] ?? t.roles.spectator;
   // F6: the hint is rendered inline (not a hover title) — touch players and
   // glance-readers in voice chat never see title attributes.
   return (
@@ -121,7 +116,7 @@ function HouseEye({ mood, look }: { mood: string; look: string }) {
 }
 
 /** Speaker toggle — the table can be quiet. State persists in localStorage. */
-function SoundToggle() {
+function SoundToggle({ t }: { t: Strings }) {
   const [muted, setLocal] = useState(isMuted());
   useEffect(() => onMuteChange(setLocal), []);
   return (
@@ -129,7 +124,7 @@ function SoundToggle() {
       className="sound-toggle"
       onClick={() => setMuted(!muted)}
       aria-pressed={muted}
-      title={muted ? "sound off — click to unmute" : "sound on — click to mute"}
+      title={muted ? t.soundOff : t.soundOn}
     >
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         {/* speaker body */}
@@ -210,6 +205,10 @@ export default function App() {
   // F27: one-tap rejoin after a refresh or lost tab.
   const rejoin = room.lastSession();
 
+  // UI strings follow the room's language in-room, the toggle in the lobby
+  const t: Strings = STRINGS[room.phase === "in_room" ? room.lang : room.uiLang];
+  const lang = room.phase === "in_room" ? room.lang : room.uiLang;
+
   /* ----- lobby: the table before the deal ----- */
   if (room.phase !== "in_room") {
     return (
@@ -219,23 +218,24 @@ export default function App() {
           <h1 className="logo big">
             am <span className="logo-q">i</span>
           </h1>
-          <p className="tagline">many answers. one is theirs. spot the real one.</p>
+          <p className="tagline">{t.tagline}</p>
           <HouseEye mood="idle" look={eyeLook} />
+          <LangToggle lang={room.uiLang} onChange={room.setUiLang} />
         </div>
 
         <div className="lobby-split">
-          <form className="lobby-pane" onSubmit={(ev) => { ev.preventDefault(); room.createAndJoin(cleanName); }}>
-            <span className="card-kicker">take a seat — deal me in</span>
+          <form className="lobby-pane" onSubmit={(ev) => { ev.preventDefault(); room.createAndJoin(cleanName, lang); }}>
+            <span className="card-kicker">{t.takeSeat}</span>
             <input
               value={name}
               onChange={(ev) => setName(ev.target.value)}
-              placeholder="your name"
-              aria-label="your name"
+              placeholder={t.yourName}
+              aria-label={t.yourName}
               maxLength={24}
               autoFocus={!fromLink}
             />
             <button className="btn primary" disabled={room.phase === "connecting"}>
-              {room.phase === "connecting" ? "connecting…" : "deal me in"}
+              {room.phase === "connecting" ? t.connecting : t.dealIn}
             </button>
           </form>
 
@@ -245,19 +245,19 @@ export default function App() {
               ev.preventDefault();
               // F14: validate on submit with an inline nudge, not a dead button
               if (!code.trim()) {
-                setJoinNudge("enter the 4-letter code");
+                setJoinNudge(t.enterCode);
                 return;
               }
               setJoinNudge(null);
-              room.connect(code.trim(), cleanName);
+              room.connect(code.trim(), cleanName, { lang });
             }}
           >
-            <span className="card-kicker">a game is running — sit down</span>
+            <span className="card-kicker">{t.gameRunning}</span>
             <input
               value={name}
               onChange={(ev) => setName(ev.target.value)}
-              placeholder="your name"
-              aria-label="your name"
+              placeholder={t.yourName}
+              aria-label={t.yourName}
               maxLength={24}
               autoFocus={fromLink}
             />
@@ -268,13 +268,13 @@ export default function App() {
                 setJoinNudge(null);
               }}
               placeholder="CODE"
-              aria-label="room code"
+              aria-label={t.roomCode}
               maxLength={4}
               className="code-input"
               required
             />
             <button className="btn primary" disabled={room.phase === "connecting"}>
-              {room.phase === "connecting" ? "connecting…" : "sit down"}
+              {room.phase === "connecting" ? t.connecting : t.sitDown}
             </button>
             {joinNudge && <p className="pane-nudge">{joinNudge}</p>}
           </form>
@@ -283,9 +283,9 @@ export default function App() {
         {rejoin && room.phase !== "connecting" && (
           <button
             className="btn subtle rejoin"
-            onClick={() => room.connect(rejoin.code, rejoin.name)}
+            onClick={() => room.connect(rejoin.code, rejoin.name, { lang })}
           >
-            rejoin {rejoin.code} as {rejoin.name}
+            {t.rejoin(rejoin.code, rejoin.name)}
           </button>
         )}
 
@@ -309,24 +309,24 @@ export default function App() {
       <header className="hud">
         <div className="hud-row">
           <span className="logo">am i</span>
-          <CodePill code={room.roomCode} />
+          <CodePill code={room.roomCode} hint={t.copyHint} copied={t.copied} />
           <span className="hud-spacer" />
-          <SoundToggle />
+          <SoundToggle t={t} />
           {confirmLeave ? (
             <>
               <span className="confirm-text">
-                {inRound ? "round aborts for everyone — leave?" : "leave the room?"}
+                {inRound ? t.roundAborts : t.leaveRoom}
               </span>
               <button className="btn subtle danger" onClick={room.reset}>
-                leave
+                {t.leave}
               </button>
               <button className="btn subtle" onClick={() => setConfirmLeave(false)}>
-                stay
+                {t.stay}
               </button>
             </>
           ) : (
             <button className="btn subtle" onClick={() => setConfirmLeave(true)}>
-              leave
+              {t.leave}
             </button>
           )}
         </div>
@@ -343,15 +343,15 @@ export default function App() {
 
       {inRound && (
           <div className="round-strip">
-            <span className="round-num">round {room.round}</span>
-            <RoleBadge role={room.role} />
+            <span className="round-num">{t.roundNum(room.round)}</span>
+            <RoleBadge role={room.role} t={t} />
             <span className="hud-spacer" />
             {/* house vs table — the standing score of the war in the room */}
             {(tally.house > 0 || tally.table > 0) && (
               <span className="tally-inline">
-                <span className="tally house-side">house {tally.house}</span>
+                <span className="tally house-side">{t.house} {tally.house}</span>
                 <span className="tally-vs">·</span>
-                <span className="tally table-side">table {tally.table}</span>
+                <span className="tally table-side">{t.table} {tally.table}</span>
               </span>
             )}
           </div>
@@ -363,21 +363,20 @@ export default function App() {
         {room.gamePhase === "waiting" && (
           <Card className="center">
             <div className="pulse-dot" />
-            <h2>waiting for players</h2>
+            <h2>{t.waitingForPlayers}</h2>
             {/* F12: seats fill as players join — the recruiting screen shows progress */}
             <div className="seats" aria-label={`${room.players.length} of 5 seats filled`}>
               {Array.from({ length: 5 }, (_, i) => {
                 const p = room.players[i];
                 return (
                   <span key={i} className={`seat ${p ? "filled" : ""} ${p?.id === room.you?.id ? "is-you" : ""}`}>
-                    {p ? (p.id === room.you?.id ? "you" : p.name) : "—"}
+                    {p ? (p.id === room.you?.id ? t.youName : p.name) : "—"}
                   </span>
                 );
               })}
             </div>
             <p className="muted">
-              {room.players.length} seated — need 2 to start. share the code{" "}
-              <b>{room.roomCode}</b>.
+              {t.seated(room.players.length)} <b>{room.roomCode}</b>.
             </p>
             {room.players.length >= 2 && (
               <button
@@ -387,17 +386,15 @@ export default function App() {
                   room.nextRound();
                 }}
               >
-                start round
+                {t.startRound}
               </button>
             )}
             {/* F10: the rules travel with the room — link-joiners land here */}
-            <p className="how-this-works">
-              how it works: we deal a question. one of you answers privately.
-              we stack more answers in their voice — the caller has to
-              spot the real one.
-            </p>
+            <p className="how-this-works">{t.howItWorks}</p>
             {/* the house talks while you wait */}
-            <p className="house-whisper machine">{WAITING_LINES[room.players.length % WAITING_LINES.length]}</p>
+            <p className="house-whisper machine">
+              {t.waitingLines[room.players.length % t.waitingLines.length]}
+            </p>
           </Card>
         )}
 
@@ -405,16 +402,17 @@ export default function App() {
         {room.gamePhase === "question" && (
           <>
             <Card className="question machine">
-              <span className="card-kicker">we ask</span>
+              <span className="card-kicker">{t.weAsk}</span>
               <p className="question-text">{room.question}</p>
               {/* F11: the differentiator made visible — the house's file grows */}
               {room.players.some((p) => p.facts > 0) && (
                 <p className="machine-knows">
-                  the house knows{" "}
-                  {room.players
-                    .filter((p) => p.facts > 0)
-                    .map((p) => `${p.facts} fact${p.facts === 1 ? "" : "s"} on ${p.name}`)
-                    .join(" · ")}
+                  {t.houseKnows(
+                    room.players
+                      .filter((p) => p.facts > 0)
+                      .map((p) => t.factOn(p.facts, p.name))
+                      .join(" · "),
+                  )}
                 </p>
               )}
             </Card>
@@ -432,7 +430,7 @@ export default function App() {
                   {/* F6: text rides in its own span — the flex row stays
                      [icon, span] and wraps internally on narrow screens,
                      instead of pushing the icon onto its own line */}
-                  <span>your real answer — nobody else sees it</span>
+                  <span>{t.yourRealAnswer}</span>
                 </span>
                 <textarea
                   value={draft}
@@ -446,14 +444,14 @@ export default function App() {
                       setDraft("");
                     }
                   }}
-                  placeholder="type your honest answer…"
+                  placeholder={t.typeHonest}
                   rows={3}
                   maxLength={500}
                   autoFocus
                 />
                 {/* F24: soft counter, quiet until near the cap */}
                 <span className={`char-counter ${draft.length > 440 ? "near" : ""}`}>
-                  {500 - draft.length} left
+                  {t.left(500 - draft.length)}
                 </span>
                 <button
                   className="btn primary"
@@ -464,16 +462,16 @@ export default function App() {
                     setDraft("");
                   }}
                 >
-                  lock answer <span className="btn-kbd">⌃⏎</span>
+                  {t.lockAnswer} <span className="btn-kbd">⌃⏎</span>
                 </button>
               </Card>
             ) : (
               <Card className="center">
                 <div className="pulse-dot" />
                 <p className="muted">
-                  waiting for <b>{room.answerer?.name}</b> to answer…
+                  {t.waitingFor(room.answerer?.name ?? "")}
                 </p>
-                <p className="house-whisper machine">{TABLE_WAIT_LINES.answerer}</p>
+                <p className="house-whisper machine">{t.tableWait.answerer}</p>
               </Card>
             )}
           </>
@@ -489,14 +487,12 @@ export default function App() {
             </div>
             <p className="composing-line">
               {room.role === "answerer"
-                ? "locked in. the house is composing…"
-                : `the answers are coming — the house is composing ${room.answerer?.name}'s card…`}
+                ? t.lockedInComposing
+                : t.composingCard(room.answerer?.name ?? "")}
             </p>
-            <p className="house-whisper machine">{TABLE_WAIT_LINES.forging}</p>
+            <p className="house-whisper machine">{t.tableWait.forging}</p>
             <p className="machine-knows">
-              the house knows{" "}
-              {room.players.find((p) => p.id === room.answerer?.id)?.facts ?? 0} fact(s) on{" "}
-              {room.answerer?.name}
+              {t.houseKnows(t.factOn(room.players.find((p) => p.id === room.answerer?.id)?.facts ?? 0, room.answerer?.name ?? ""))}
             </p>
           </Card>
         )}
@@ -505,25 +501,24 @@ export default function App() {
         {room.gamePhase === "guessing" && (
           <>
             <Card className="question machine">
-              <span className="card-kicker">we ask</span>
+              <span className="card-kicker">{t.weAsk}</span>
               <p className="question-text">{room.question}</p>
               {/* F11: the differentiator made visible — the house's file grows */}
               {room.players.some((p) => p.facts > 0) && (
                 <p className="machine-knows">
-                  the house knows{" "}
-                  {room.players
-                    .filter((p) => p.facts > 0)
-                    .map((p) => `${p.facts} fact${p.facts === 1 ? "" : "s"} on ${p.name}`)
-                    .join(" · ")}
+                  {t.houseKnows(
+                    room.players
+                      .filter((p) => p.facts > 0)
+                      .map((p) => t.factOn(p.facts, p.name))
+                      .join(" · "),
+                  )}
                 </p>
               )}
             </Card>
 
             {room.role === "asker" && room.candidates ? (
               <Card className="action">
-                <span className="card-kicker">
-                  one of these is {room.answerer?.name} — pick the real one
-                </span>
+                <span className="card-kicker">{t.pickRealOne(room.answerer?.name ?? "")}</span>
                 <div className="slots">
                   {room.candidates.texts.map((text, i) => (
                     <button
@@ -541,7 +536,7 @@ export default function App() {
                       <span className="slot-letter">{SLOT_LETTERS[i]}</span>
                       <span className="slot-text">{text}</span>
                       {pendingGuess === i && (
-                        <span className="slot-confirm">tap again to lock this pick</span>
+                        <span className="slot-confirm">{t.tapAgain}</span>
                       )}
                     </button>
                   ))}
@@ -552,17 +547,17 @@ export default function App() {
                 <div className="pulse-dot" />
                 <p className="muted">
                   {room.role === "asker"
-                    ? "answers locked…"
+                    ? t.answersLocked
                     : room.role === "answerer"
-                      ? `locked in — waiting for ${room.asker?.name} to call it…`
-                      : `the answers are in — ${room.asker?.name} is deciding…`}
+                      ? t.waitingCall(room.asker?.name ?? "")
+                      : t.deciding(room.asker?.name ?? "")}
                 </p>
                 <p className="house-whisper machine">
                   {room.role === "asker"
-                    ? TABLE_WAIT_LINES.asker
+                    ? t.tableWait.asker
                     : room.role === "answerer"
-                      ? TABLE_WAIT_LINES.locked
-                      : TABLE_WAIT_LINES.deciding}
+                      ? t.tableWait.locked
+                      : t.tableWait.deciding}
                 </p>
               </Card>
             )}
@@ -574,33 +569,25 @@ export default function App() {
           <div className="reveal-stage">
             <div className={`verdict-band ${room.reveal.correct ? "win" : "lose"}`}>
               <span className="verdict-stamp">
-                {room.reveal.correct ? "called" : "played"}
+                {room.reveal.correct ? t.stampCalled : t.stampPlayed}
               </span>
               <Card className={`verdict ${room.reveal.correct ? "win" : "lose"}`}>
-                <span className="card-kicker">round {room.round} — the verdict</span>
+                <span className="card-kicker">{t.verdict(room.round)}</span>
                 {/* F15: name the winner, not the loser */}
                 <h2>
-                  {room.reveal.correct ? (
-                    <>
-                      <b>{room.asker?.name}</b> called the bluff
-                    </>
-                  ) : (
-                    <>
-                      <b>{room.asker?.name}</b> got played
-                    </>
-                  )}
+                  <b>{room.asker?.name}</b> {room.reveal.correct ? t.calledBluff : t.gotPlayed}
                 </h2>
                 <p className="muted ink-muted">
-                  picked the {room.reveal.correct ? "real answer" : "fake"} —{" "}
-                  <b>{room.reveal.correct ? room.asker?.name : room.answerer?.name}</b> takes
-                  the point
+                  {room.reveal.correct ? t.pickedReal : t.pickedFake}{" "}
+                  <b>{room.reveal.correct ? room.asker?.name : room.answerer?.name}</b>{" "}
+                  {t.takesPoint}
                 </p>
                 {/* standings after this round — the scoreboard lives here now */}
                 <p className="standings">
                   {room.players
                     .slice()
                     .sort((a, b) => b.score - a.score)
-                    .map((p) => `${p.id === room.you?.id ? "you" : p.name} ${p.score}`)
+                    .map((p) => `${p.id === room.you?.id ? t.youName : p.name} ${p.score}`)
                     .join(" · ")}
                 </p>
               </Card>
@@ -634,8 +621,8 @@ export default function App() {
                     </div>
                     <div className="flip-face flip-back">
                       <Card className={`reveal ${c.real ? "real" : "ai machine"} ${c.picked ? "picked" : ""}`}>
-                        <span className="card-kicker">{c.real ? "real answer" : "the fake"}</span>
-                        {c.picked && <span className="pick-stamp">the caller picked this</span>}
+                        <span className="card-kicker">{c.real ? t.realAnswer : t.theFake}</span>
+                        {c.picked && <span className="pick-stamp">{t.callerPicked}</span>}
                         <p>{c.text}</p>
                       </Card>
                     </div>
@@ -648,9 +635,9 @@ export default function App() {
             {room.reveal.roast && <p className="roast machine">{room.reveal.roast}</p>}
 
             <div className="reveal-foot">
-              <span className="tally house-side">house {tally.house}</span>
+              <span className="tally house-side">{t.house} {tally.house}</span>
               <span className="tally-vs">·</span>
-              <span className="tally table-side">table {tally.table}</span>
+              <span className="tally table-side">{t.table} {tally.table}</span>
             </div>
 
             <button
@@ -660,7 +647,7 @@ export default function App() {
                 room.nextRound();
               }}
             >
-              next round
+              {t.nextRound}
             </button>
           </div>
         )}

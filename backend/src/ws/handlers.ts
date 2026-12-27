@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import type { ClientMessage, PlayerPublic, Role, ServerMessage } from "../protocol.js";
+import type { ClientMessage, Lang, PlayerPublic, Role, ServerMessage } from "../protocol.js";
 import type { Player } from "../rooms/Room.js";
 import { Room } from "../rooms/Room.js";
 import { roomManager } from "../rooms/RoomManager.js";
@@ -10,12 +10,17 @@ interface Connection {
   ws: WebSocket;
   playerId?: string;
   room?: Room;
+  /** the room's language, echoed to late joiners whose client guessed wrong */
+  lang?: Lang;
 }
 
 // TODO(phase 3): questions could be AI-generated too — related to earlier
 // rounds, sharpening as facts accumulate. For now they come from the SQLite
 // content DB (store.ts). Placeholder stays as DB-empty fallback only.
-const AI_QUESTION_PLACEHOLDER = "Nobody's asked you this yet — what's the last thing that made you cringe?";
+const AI_QUESTION_PLACEHOLDER: Record<Lang, string> = {
+  en: "Nobody's asked you this yet — what's the last thing that made you cringe?",
+  zh: "还没人问过你这个——最近一次让你脚趾抠地的事是什么？",
+};
 
 type JoinMsg = Extract<ClientMessage, { type: "join" }>;
 type AnswerMsg = Extract<ClientMessage, { type: "submit_answer" }>;
@@ -67,7 +72,7 @@ function stateFor(conn: Connection): ServerMessage {
 
 /** Kick off a round: question comes from the content DB when available. */
 function startRound(room: Room): void {
-  const question = store.pickQuestion(room.playedQuestions) ?? AI_QUESTION_PLACEHOLDER;
+  const question = store.pickQuestion(room.lang, room.playedQuestions) ?? AI_QUESTION_PLACEHOLDER[room.lang];
   const { asker, answerer } = room.beginRound(question);
   room.trackQuestion(question);
   room.clearRoundLaunching();
@@ -141,9 +146,16 @@ function join(conn: Connection, msg: JoinMsg): void {
     return;
   }
 
+  // language locks on the first joiner — rooms stay monolingual so the
+  // question, the AI bluffs and the roasts all come in one voice.
+  // Checked BEFORE addPlayer: once seated, "first" is already gone.
+  const isFirst = room.isFirstJoiner;
+  const requested = msg.lang === "zh" ? "zh" : "en";
   const player = room.addPlayer(name, conn.ws);
   conn.playerId = player.id;
   conn.room = room;
+
+  if (isFirst) room.lang = requested;
 
   send(conn.ws, {
     type: "joined",
@@ -151,6 +163,7 @@ function join(conn: Connection, msg: JoinMsg): void {
     you: publicPlayer(player),
     players: room.publicList,
     maxPlayers: room.maxPlayers,
+    lang: room.lang,
   });
   send(conn.ws, stateFor(conn));
   room.broadcast(
@@ -185,7 +198,7 @@ function submitAnswer(conn: Connection, msg: AnswerMsg): void {
   room.phase = "forging";
   room.broadcast({ type: "forging" });
 
-  void impersonate(room.question ?? "", answerer.name, answerer.facts, text).then((forged) => {
+  void impersonate(room.question ?? "", answerer.name, answerer.facts, text, room.lang).then((forged) => {
     // Round died while the AI was thinking (answerer left) → drop the bluffs.
     if (room.phase !== "forging" || room.answererId !== answerer.id) return;
     room.lockAnswer(text, forged.texts);

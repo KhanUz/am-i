@@ -94,6 +94,27 @@
             gap: 8px;
         }
 
+        /* zh translation line under each row + inline editor for missing ones */
+        .zh-line {
+            display: block;
+            font-size: 12px;
+            color: var(--ink-muted);
+            margin-top: 2px;
+        }
+
+        .zh-input {
+            font-size: 12px;
+            padding: 2px 2px;
+            border-bottom-width: 1px;
+            max-width: 70%;
+        }
+
+        .zh-save {
+            font-size: 11px;
+            padding: 2px 10px;
+            margin-left: 6px;
+        }
+
         input,
         select {
             flex: 1;
@@ -368,6 +389,7 @@
             <span class="kicker">questions — <span id="q-count">0</span> in the deck</span>
             <div class="add">
                 <input id="q-input" placeholder="a new question for the house to ask…" maxlength="300" />
+                <input id="q-input-zh" placeholder="中文翻译（可选）" maxlength="300" />
                 <button id="q-add">add</button>
             </div>
             <ul id="q-list"></ul>
@@ -382,6 +404,7 @@
                     <option value="hit">hit — caller was right</option>
                 </select>
                 <input id="r-input" placeholder="a quip for the verdict card…" maxlength="300" />
+                <input id="r-input-zh" placeholder="中文翻译（可选）" maxlength="300" />
                 <button id="r-add">add</button>
             </div>
             <ul id="r-list"></ul>
@@ -454,15 +477,39 @@
 
         function qRow(q) {
             const li = document.createElement("li");
+            const wrap = document.createElement("span");
+            wrap.className = "text";
             const text = document.createElement("span");
-            text.className = "text";
             text.textContent = q.text;
+            wrap.appendChild(text);
             if (q.day === today) {
                 const em = document.createElement("em");
                 em.className = "fresh";
                 em.textContent = " · today's stock";
                 text.appendChild(em);
             }
+            // zh translation line — editable inline if missing
+            const zh = document.createElement("span");
+            zh.className = "zh-line";
+            if (q.text_zh) {
+                zh.textContent = q.text_zh;
+            } else {
+                const inp = document.createElement("input");
+                inp.className = "zh-input";
+                inp.placeholder = "+ 中文翻译";
+                inp.maxLength = 300;
+                const btn = document.createElement("button");
+                btn.className = "zh-save";
+                btn.textContent = "存";
+                btn.onclick = () =>
+                    act(`/api/questions/${q.id}/zh`, {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ text_zh: inp.value }),
+                    }, "translation saved");
+                zh.append(inp, btn);
+            }
+            wrap.appendChild(zh);
             const meta = document.createElement("span");
             meta.className = "meta";
             meta.textContent = q.day;
@@ -471,7 +518,7 @@
             del.textContent = "×";
             del.setAttribute("aria-label", `delete question: ${q.text}`);
             del.onclick = () => act(`/api/questions/${q.id}`, { method: "DELETE" }, "question pulled from the deck");
-            li.append(text, meta, del);
+            li.append(wrap, meta, del);
             return li;
         }
 
@@ -481,15 +528,38 @@
             const kind = document.createElement("span");
             kind.className = "kind";
             kind.textContent = r.kind;
+            const wrap = document.createElement("span");
+            wrap.className = "text";
             const text = document.createElement("span");
-            text.className = "text";
             text.textContent = r.text;
+            wrap.appendChild(text);
+            const zh = document.createElement("span");
+            zh.className = "zh-line";
+            if (r.text_zh) {
+                zh.textContent = r.text_zh;
+            } else {
+                const inp = document.createElement("input");
+                inp.className = "zh-input";
+                inp.placeholder = "+ 中文翻译";
+                inp.maxLength = 300;
+                const btn = document.createElement("button");
+                btn.className = "zh-save";
+                btn.textContent = "存";
+                btn.onclick = () =>
+                    act(`/api/roasts/${r.id}/zh`, {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ text_zh: inp.value }),
+                    }, "translation saved");
+                zh.append(inp, btn);
+            }
+            wrap.appendChild(zh);
             const del = document.createElement("button");
             del.className = "del";
             del.textContent = "×";
             del.setAttribute("aria-label", `delete roast: ${r.text}`);
             del.onclick = () => act(`/api/roasts/${r.id}`, { method: "DELETE" }, "roast torn up");
-            li.append(kind, text, del);
+            li.append(kind, wrap, del);
             return li;
         }
 
@@ -549,9 +619,10 @@
             await act("/api/questions", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ text }),
+                body: JSON.stringify({ text, text_zh: $("q-input-zh").value.trim() || undefined }),
             }, "question added to the deck");
             $("q-input").value = "";
+            $("q-input-zh").value = "";
         };
         $("q-input").addEventListener("keydown", (e) => {
             if (e.key === "Enter") $("q-add").onclick();
@@ -563,9 +634,10 @@
             await act("/api/roasts", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ kind: $("r-kind").value, text }),
+                body: JSON.stringify({ kind: $("r-kind").value, text, text_zh: $("r-input-zh").value.trim() || undefined }),
             }, "roast filed away");
             $("r-input").value = "";
+            $("r-input-zh").value = "";
         };
         $("r-input").addEventListener("keydown", (e) => {
             if (e.key === "Enter") $("r-add").onclick();

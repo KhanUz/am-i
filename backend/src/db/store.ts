@@ -27,6 +27,15 @@ const SEED_QUESTIONS = [
   "What's something you pretend to understand but don't?",
 ];
 
+/** zh translations of SEED_QUESTIONS, same order — seeded alongside. */
+const SEED_QUESTIONS_ZH = [
+  "你的歌单里最让你尴尬的歌是哪首？",
+  "你有什么习惯是朋友们总会拿来吐槽的？",
+  "你最近一次撒的小谎是关于什么的？",
+  "你最没有道理的恐惧是什么？",
+  "有什么事你假装很懂但其实完全不懂？",
+];
+
 const SEED_ROASTS: { hit: string[]; miss: string[] } = {
   hit: [
     "I guess you are lucky.",
@@ -42,8 +51,27 @@ const SEED_ROASTS: { hit: string[]; miss: string[] } = {
   ],
 };
 
-type QuestionRow = { id: number; day: string; text: string };
-type RoastRow = { id: number; kind: string; text: string; used_at: number | null };
+/** zh translations of SEED_ROASTS, same order. */
+const SEED_ROASTS_ZH: { hit: string[]; miss: string[] } = {
+  hit: [
+    "看来你运气不错。",
+    "运气好而已，别得意。",
+    "答对了——看来你至少还算认识 ta。",
+    "判断正确，别飘。",
+  ],
+  miss: [
+    "你真的认识那个人吗？",
+    "我们比你更懂 ta。",
+    "选得大胆。错了，但够勇。",
+    "那是我们。你从头到尾都在和我们中间的一位做朋友。",
+  ],
+};
+
+type QuestionRow = { id: number; day: string; text: string; text_zh: string | null };
+type RoastRow = { id: number; kind: string; text: string; text_zh?: string | null; used_at: number | null };
+
+/** UI/content language. "zh" falls back to English text where no translation exists. */
+export type Lang = "en" | "zh";
 
 class Store {
   private db: DatabaseSync;
@@ -60,38 +88,51 @@ class Store {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS questions (
-        id   INTEGER PRIMARY KEY AUTOINCREMENT,
-        day  TEXT NOT NULL,
-        text TEXT NOT NULL,
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        day       TEXT NOT NULL,
+        text      TEXT NOT NULL,
+        text_zh   TEXT,
         UNIQUE (day, text)
       );
       CREATE TABLE IF NOT EXISTS roasts (
-        id      INTEGER PRIMARY KEY AUTOINCREMENT,
-        kind    TEXT NOT NULL CHECK (kind IN ('hit', 'miss')),
-        text    TEXT NOT NULL UNIQUE,
-        used_at INTEGER
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind     TEXT NOT NULL CHECK (kind IN ('hit', 'miss')),
+        text     TEXT NOT NULL UNIQUE,
+        text_zh  TEXT,
+        used_at  INTEGER
       );
     `);
+    // older DBs: add the zh column if a previous schema shipped without it
+    const qCols = this.db.prepare(`PRAGMA table_info(questions)`).all() as { name: string }[];
+    if (!qCols.some((c) => c.name === "text_zh")) {
+      this.db.exec(`ALTER TABLE questions ADD COLUMN text_zh TEXT`);
+    }
+    const rCols = this.db.prepare(`PRAGMA table_info(roasts)`).all() as { name: string }[];
+    if (!rCols.some((c) => c.name === "text_zh")) {
+      this.db.exec(`ALTER TABLE roasts ADD COLUMN text_zh TEXT`);
+    }
 
     this.seedIfEmpty();
   }
 
   /**
-   * Question for the next round: today's not-yet-played questions first
-   * (random), then any older question not yet played in this room. Null when
-   * the DB has nothing left to offer — the caller falls back to a placeholder.
+   * Question for the next round, in the room's language: today's not-yet-played
+   * questions first (random), then any older question not yet played in this
+   * room. Null when the DB has nothing left — the caller falls back to a
+   * placeholder. Falls back to the English text when a row lacks a zh column.
    */
-  pickQuestion(exclude: readonly string[] = []): string | null {
+  pickQuestion(lang: Lang, exclude: readonly string[] = []): string | null {
     const all = (sql: string, ...params: (string | number)[]) =>
       this.db.prepare(sql).all(...params) as QuestionRow[];
 
+    const col = lang === "zh" ? "COALESCE(text_zh, text)" : "text";
     const fresh = (rows: QuestionRow[]) =>
-      rows.map((r) => r.text).filter((t) => !exclude.includes(t));
+      rows.map((r) => (lang === "zh" ? (r.text_zh ?? r.text) : r.text)).filter((t) => !exclude.includes(t));
 
-    const todays = fresh(all(`SELECT text FROM questions WHERE day = ?`, localDay()));
+    const todays = fresh(all(`SELECT text, text_zh FROM questions WHERE day = ?`, localDay()));
     if (todays.length > 0) return todays[Math.floor(Math.random() * todays.length)];
 
-    const older = fresh(all(`SELECT text FROM questions`));
+    const older = fresh(all(`SELECT text, text_zh FROM questions`));
     if (older.length > 0) return older[Math.floor(Math.random() * older.length)];
 
     return null;
@@ -110,10 +151,11 @@ class Store {
    * Roast for a reveal, rotating least-recently-used first so the same line
    * doesn't repeat back-to-back across rooms. Null when the DB has none.
    */
-  pickRoast(kind: "hit" | "miss"): string | null {
+  pickRoast(kind: "hit" | "miss", lang: Lang = "en"): string | null {
+    const col = lang === "zh" ? "COALESCE(text_zh, text) AS text" : "text";
     const row = this.db
       .prepare(
-        `SELECT id, text FROM roasts
+        `SELECT id, ${col} FROM roasts
          WHERE kind = ?
          ORDER BY COALESCE(used_at, 0) ASC, RANDOM()
          LIMIT 1`,
@@ -127,14 +169,24 @@ class Store {
 
   // ---- admin (used by scripts/db.mjs, not by the game) ---------------------
 
-  addQuestion(text: string, day: string): void {
+  addQuestion(text: string, day: string, textZh?: string | null): void {
     this.db
-      .prepare(`INSERT OR IGNORE INTO questions (day, text) VALUES (?, ?)`)
-      .run(day, text.trim());
+      .prepare(`INSERT OR IGNORE INTO questions (day, text, text_zh) VALUES (?, ?, ?)`)
+      .run(day, text.trim(), textZh?.trim() || null);
   }
 
   listQuestions(): QuestionRow[] {
-    return this.db.prepare(`SELECT id, day, text FROM questions ORDER BY day DESC, id DESC`).all() as QuestionRow[];
+    return this.db
+      .prepare(`SELECT id, day, text, text_zh FROM questions ORDER BY day DESC, id DESC`)
+      .all() as QuestionRow[];
+  }
+
+  /** Fill in / update the zh translation of one question. */
+  setQuestionZh(id: number, textZh: string): boolean {
+    const r = this.db
+      .prepare(`UPDATE questions SET text_zh = ? WHERE id = ?`)
+      .run(textZh.trim(), id);
+    return r.changes > 0;
   }
 
   removeQuestion(id: number): boolean {
@@ -142,20 +194,23 @@ class Store {
     return r.changes > 0;
   }
 
-  addRoast(kind: "hit" | "miss", text: string): void {
+  addRoast(kind: "hit" | "miss", text: string, textZh?: string | null): void {
     this.db
-      .prepare(`INSERT OR IGNORE INTO roasts (kind, text) VALUES (?, ?)`)
-      .run(kind, text.trim());
+      .prepare(`INSERT OR IGNORE INTO roasts (kind, text, text_zh) VALUES (?, ?, ?)`)
+      .run(kind, text.trim(), textZh?.trim() || null);
   }
 
   listRoasts(): RoastRow[] {
     return this.db
-      .prepare(`SELECT id, kind, text, used_at FROM roasts ORDER BY kind, id`)
+      .prepare(`SELECT id, kind, text, text_zh, used_at FROM roasts ORDER BY kind, id`)
       .all() as RoastRow[];
   }
 
-  removeRoast(id: number): boolean {
-    const r = this.db.prepare(`DELETE FROM roasts WHERE id = ?`).run(id);
+  /** Fill in / update the zh translation of one roast. */
+  setRoastZh(id: number, textZh: string): boolean {
+    const r = this.db
+      .prepare(`UPDATE roasts SET text_zh = ? WHERE id = ?`)
+      .run(textZh.trim(), id);
     return r.changes > 0;
   }
 
@@ -178,17 +233,29 @@ class Store {
       (this.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
     if (count("questions") === 0) {
-      const ins = this.db.prepare(`INSERT OR IGNORE INTO questions (day, text) VALUES (?, ?)`);
-      for (const text of SEED_QUESTIONS) ins.run(localDay(), text);
-      console.log(`[db] seeded ${SEED_QUESTIONS.length} starter questions for ${localDay()}`);
+      const ins = this.db.prepare(
+        `INSERT OR IGNORE INTO questions (day, text, text_zh) VALUES (?, ?, ?)`,
+      );
+      SEED_QUESTIONS.forEach((text, i) => ins.run(localDay(), text, SEED_QUESTIONS_ZH[i]));
+      console.log(`[db] seeded ${SEED_QUESTIONS.length} starter questions (en+zh) for ${localDay()}`);
+    } else {
+      // backfill: translate English seed rows that predate the zh column
+      const backfill = this.db.prepare(`UPDATE questions SET text_zh = ? WHERE text = ? AND text_zh IS NULL`);
+      SEED_QUESTIONS.forEach((text, i) => backfill.run(SEED_QUESTIONS_ZH[i], text));
     }
 
     if (count("roasts") === 0) {
-      const ins = this.db.prepare(`INSERT OR IGNORE INTO roasts (kind, text) VALUES (?, ?)`);
+      const ins = this.db.prepare(
+        `INSERT OR IGNORE INTO roasts (kind, text, text_zh) VALUES (?, ?, ?)`,
+      );
       let n = 0;
-      for (const text of SEED_ROASTS.hit) { ins.run("hit", text); n += 1; }
-      for (const text of SEED_ROASTS.miss) { ins.run("miss", text); n += 1; }
-      console.log(`[db] seeded ${n} starter roasts`);
+      SEED_ROASTS.hit.forEach((text, i) => { ins.run("hit", text, SEED_ROASTS_ZH.hit[i]); n += 1; });
+      SEED_ROASTS.miss.forEach((text, i) => { ins.run("miss", text, SEED_ROASTS_ZH.miss[i]); n += 1; });
+      console.log(`[db] seeded ${n} starter roasts (en+zh)`);
+    } else {
+      const backfill = this.db.prepare(`UPDATE roasts SET text_zh = ? WHERE text = ? AND text_zh IS NULL`);
+      SEED_ROASTS.hit.forEach((text, i) => backfill.run(SEED_ROASTS_ZH.hit[i], text));
+      SEED_ROASTS.miss.forEach((text, i) => backfill.run(SEED_ROASTS_ZH.miss[i], text));
     }
   }
 }

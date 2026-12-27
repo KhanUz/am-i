@@ -11,6 +11,7 @@ export interface PlayerPublic {
 
 export type GamePhase = "waiting" | "question" | "forging" | "guessing" | "reveal";
 export type Role = "asker" | "answerer" | "spectator";
+export type Lang = "en" | "zh";
 /** Answer slot index — 0 is always the real answer; bluffs follow. */
 export type Slot = number;
 
@@ -27,14 +28,14 @@ export interface Reveal {
 
 /** client → server */
 export type ClientMessage =
-  | { type: "join"; room: string; name: string }
+  | { type: "join"; room: string; name: string; lang?: Lang }
   | { type: "submit_answer"; text: string }
   | { type: "submit_guess"; choice: Slot }
   | { type: "next_round" };
 
 /** server → client */
 export type ServerMessage =
-  | { type: "joined"; room: string; you: PlayerPublic; players: PlayerPublic[]; maxPlayers: number }
+  | { type: "joined"; room: string; you: PlayerPublic; players: PlayerPublic[]; maxPlayers: number; lang: Lang }
   | { type: "player_joined"; player: PlayerPublic; players: PlayerPublic[] }
   | { type: "player_left"; playerId: string; player: PlayerPublic; players: PlayerPublic[] }
   | {

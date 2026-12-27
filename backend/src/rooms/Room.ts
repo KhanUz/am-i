@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import type { GamePhase, PlayerPublic, Reveal, Slot } from "../protocol.js";
+import type { GamePhase, Lang, PlayerPublic, Reveal, Slot } from "../protocol.js";
 import { store } from "../db/store.js";
 
 export interface Player {
@@ -18,6 +18,8 @@ function pick<T>(arr: T[]): T {
   readonly code: string;
   readonly maxPlayers: number;
   readonly createdAt = Date.now();
+  /** Room language, locked by the first joiner's client. Drives content + AI. */
+  lang: Lang = "en";
 
   private players = new Map<string, Player>();
   /**
@@ -57,6 +59,11 @@ function pick<T>(arr: T[]): T {
 
   get isFull(): boolean {
     return this.players.size >= this.maxPlayers;
+  }
+
+  /** True before anyone has joined — the language locks on the first seat. */
+  get isFirstJoiner(): boolean {
+    return this.players.size === 0;
   }
 
   /** A fresh round can start once at least two players are seated and idle. */
@@ -189,7 +196,7 @@ function pick<T>(arr: T[]): T {
       realText: this.slots.texts[this.slots.realSlot],
       aiTexts: this.slots.texts.filter((_, i) => i !== this.slots!.realSlot),
       // Roast quip from the DB: "hit" when the asker saw through the house.
-      roast: store.pickRoast(correct ? "hit" : "miss"),
+      roast: store.pickRoast(correct ? "hit" : "miss", this.lang),
     };
   }
 
