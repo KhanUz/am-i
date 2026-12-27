@@ -255,6 +255,21 @@ class ShaderFilterEngine {
     this.statusCb = statusCb ?? null;
     this.onKnobsCb = onKnobs ?? null;
     const q = new URLSearchParams(window.location.search);
+    // escape hatch: ?knobreset wipes every saved knob tweak (all filters)
+    // before anything loads — recovery when old slider values flatten the
+    // look and the knobs panel is out of reach
+    if (q.has("knobreset")) {
+      try {
+        const stale: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key?.startsWith("shader-knobs:")) stale.push(key);
+        }
+        for (const key of stale) localStorage.removeItem(key);
+      } catch {
+        /* private mode — nothing to wipe anyway */
+      }
+    }
     const name = q.get("filter");
     // default chain when no param; ?filter=<name> previews a single filter
     this.chainNames = name ? [name] : DEFAULT_CHAIN;
