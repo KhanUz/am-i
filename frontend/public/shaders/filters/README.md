@@ -3,8 +3,8 @@
 Drop-in fragment shaders for the ShaderFilter lens (`frontend/src/ShaderFilter.tsx`).
 
 **Default on**: with no URL param the engine boots the default chain
-`crt → dreamwave` (crt renders into an offscreen buffer, dreamwave reads it
-and draws to the screen). The status pill's **shaders on/off** button (and
+`crtwave` (the fused crt look with dreamwave's loading swell built in).
+The status pill's **shaders on/off** button (and
 `localStorage["shaders:enabled"]`) turns the whole lens off; `?nofilter`
 skips the engine entirely.
 
@@ -18,7 +18,8 @@ Later passes sample the previous pass's buffer, so a chain is an effect
 pipeline, not a blend. Every pass may declare `uniform float u_loading` —
 the engine eases it 0→1 while the app holds `setShaderLoading(true)`
 (App raises it while connecting and while the house forges its bluff).
-`dreamwave.frag` scales itself by it: idle glow at 0, full swell at 1.
+`crtwave.frag` scales its dreamwave half by it: dormant at rest (see its
+`u_idle` knob), full swell while the house works.
 
 ## Contract
 
