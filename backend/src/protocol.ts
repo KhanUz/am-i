@@ -15,14 +15,16 @@ export interface PlayerPublic {
 
 export type GamePhase = "waiting" | "question" | "forging" | "guessing" | "reveal";
 export type Role = "asker" | "answerer" | "spectator";
-export type Slot = "a" | "b";
+/** Answer slot index — 0 is always the real answer; bluffs follow. */
+export type Slot = number;
 
 export interface Reveal {
   realSlot: Slot;
   chosenSlot: Slot;
   correct: boolean;
   realText: string;
-  aiText: string;
+  /** every bluff that was on the table this round */
+  aiTexts: string[];
   /** AI quip on the result — 'hit' when the asker was right, 'miss' when fooled. */
   roast: string | null;
 }
@@ -32,7 +34,7 @@ export type ClientMessage =
   | { type: "join"; room: string; name: string }
   /** answerer only, while a question is open */
   | { type: "submit_answer"; text: string }
-  /** asker only, once both answers are in */
+  /** asker only, once all answers are in */
   | { type: "submit_guess"; choice: Slot }
   /** anyone, after a reveal (or to kick off a round in a waiting room) */
   | { type: "next_round" };
@@ -51,7 +53,7 @@ export type ServerMessage =
       answerer: PlayerPublic | null;
       question: string | null;
       /** judging candidates — filled for the asker only, while guessing */
-      candidates: [string, string] | null;
+      candidates: string[] | null;
       reveal: Reveal | null;
     }
   | {
@@ -65,7 +67,7 @@ export type ServerMessage =
   /** answerer locked in; the house is writing its bluff (AI in flight) */
   | { type: "forging" }
   /** answerer locked in; asker receives the shuffled candidates, others null */
-  | { type: "awaiting_guess"; candidates: [string, string] | null }
+  | { type: "awaiting_guess"; candidates: string[] | null }
   | {
       type: "reveal";
       round: number;

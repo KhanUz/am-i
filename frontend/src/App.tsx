@@ -6,6 +6,8 @@ import { play, isMuted, setMuted, onMuteChange } from "./sfx";
 
 /* ---------- small pieces ---------- */
 
+const SLOT_LETTERS = "ABCDEFGH";
+
 /** The dashed code pill — click to copy the room code (F26: one share action). */
 function CodePill({ code }: { code: string | null }) {
   const [copied, setCopied] = useState(false);
@@ -80,7 +82,7 @@ const WAITING_LINES = [
 /** Lines for the moments where the table waits on one person. */
 const TABLE_WAIT_LINES = {
   answerer: "the house reads every word. take your time.",
-  asker: "two answers on the table. one of them lies. the house knows which.",
+  asker: "several answers on the table. only one is theirs. the house knows which.",
   locked: "locked in. the house is watching the caller's eyes.",
   deciding: "the answers are in. the house savors this part.",
   forging: "the house is writing. it has read every word you've ever dealt it.",
@@ -217,7 +219,7 @@ export default function App() {
           <h1 className="logo big">
             am <span className="logo-q">i</span>
           </h1>
-          <p className="tagline">two answers. one is a lie. spot the real one.</p>
+          <p className="tagline">many answers. one is theirs. spot the real one.</p>
           <HouseEye mood="idle" look={eyeLook} />
         </div>
 
@@ -391,7 +393,7 @@ export default function App() {
             {/* F10: the rules travel with the room — link-joiners land here */}
             <p className="how-this-works">
               how it works: we deal a question. one of you answers privately.
-              we stack a second answer in their voice — the caller has to
+              we stack more answers in their voice — the caller has to
               spot the real one.
             </p>
             {/* the house talks while you wait */}
@@ -477,11 +479,15 @@ export default function App() {
           </>
         )}
 
-        {/* ---- forging: the answer is in — the house is writing its bluff ---- */}
+        {/* ---- forging: the answer is in — the house is writing its bluffs ---- */}
         {room.gamePhase === "forging" && (
           <Card className="center">
-            <div className="pulse-dot" />
-            <p className="muted">
+            <div className="forging-dots" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+            <p className="composing-line">
               {room.role === "answerer"
                 ? "locked in. the house is composing…"
                 : `the answers are coming — the house is composing ${room.answerer?.name}'s card…`}
@@ -519,24 +525,22 @@ export default function App() {
                   one of these is {room.answerer?.name} — pick the real one
                 </span>
                 <div className="slots">
-                  {(["a", "b"] as Slot[]).map((slot, i) => (
+                  {room.candidates.texts.map((text, i) => (
                     <button
-                      key={slot}
-                      className={`slot-card ${pendingGuess === slot ? "armed" : ""}`}
+                      key={i}
+                      className={`slot-card ${pendingGuess === i ? "armed" : ""}`}
                       style={{ animationDelay: `${i * 0.12}s` }}
                       onClick={() =>
                         // F19: first tap arms, second tap confirms — a stray
                         // click can't end the round for everyone
-                        pendingGuess === slot
-                          ? (play("call"), room.submitGuess(slot))
-                          : (play("arm"), setPendingGuess(slot))
+                        pendingGuess === i
+                          ? (play("call"), room.submitGuess(i))
+                          : (play("arm"), setPendingGuess(i))
                       }
                     >
-                      <span className="slot-letter">{slot.toUpperCase()}</span>
-                      <span className="slot-text">
-                        {slot === "a" ? room.candidates!.a : room.candidates!.b}
-                      </span>
-                      {pendingGuess === slot && (
+                      <span className="slot-letter">{SLOT_LETTERS[i]}</span>
+                      <span className="slot-text">{text}</span>
+                      {pendingGuess === i && (
                         <span className="slot-confirm">tap again to lock this pick</span>
                       )}
                     </button>
@@ -603,42 +607,41 @@ export default function App() {
             </div>
 
             <div className="reveal-grid">
-              <div className="flip is-flipped" style={{ "--flip-delay": "0.25s" } as React.CSSProperties}>
-                <div className="flip-face flip-front" aria-hidden="true">
-                  <span className="card-back-mark">?</span>
-                </div>
-                <div className="flip-face flip-back">
-                  <Card
-                    className={`reveal real ${
-                      room.reveal.chosenSlot === room.reveal.realSlot ? "picked" : ""
-                    }`}
+              {(() => {
+                const rev = room.reveal;
+                // chosenSlot indexes the shuffled table; aiTexts omits the real
+                // card, so shift by one when the pick sits after it
+                const pickedAiIndex =
+                  rev.chosenSlot !== rev.realSlot && rev.chosenSlot > rev.realSlot
+                    ? rev.chosenSlot - 1
+                    : rev.chosenSlot;
+                const cards = [
+                  { text: rev.realText, real: true, picked: rev.chosenSlot === rev.realSlot },
+                  ...rev.aiTexts.map((text, i) => ({
+                    text,
+                    real: false,
+                    picked: rev.chosenSlot !== rev.realSlot && i === pickedAiIndex,
+                  })),
+                ];
+                return cards.map((c, i) => (
+                  <div
+                    key={i}
+                    className="flip is-flipped"
+                    style={{ "--flip-delay": `${0.25 + i * 0.2}s` } as React.CSSProperties}
                   >
-                    <span className="card-kicker">real answer</span>
-                    {room.reveal.chosenSlot === room.reveal.realSlot && (
-                      <span className="pick-stamp">the caller picked this</span>
-                    )}
-                    <p>{room.reveal.realText}</p>
-                  </Card>
-                </div>
-              </div>
-              <div className="flip is-flipped" style={{ "--flip-delay": "0.45s" } as React.CSSProperties}>
-                <div className="flip-face flip-front" aria-hidden="true">
-                  <span className="card-back-mark">?</span>
-                </div>
-                <div className="flip-face flip-back">
-                  <Card
-                    className={`reveal ai machine ${
-                      room.reveal.chosenSlot !== room.reveal.realSlot ? "picked" : ""
-                    }`}
-                  >
-                    <span className="card-kicker">the fake</span>
-                    {room.reveal.chosenSlot !== room.reveal.realSlot && (
-                      <span className="pick-stamp">the caller picked this</span>
-                    )}
-                    <p>{room.reveal.aiText}</p>
-                  </Card>
-                </div>
-              </div>
+                    <div className="flip-face flip-front" aria-hidden="true">
+                      <span className="card-back-mark">?</span>
+                    </div>
+                    <div className="flip-face flip-back">
+                      <Card className={`reveal ${c.real ? "real" : "ai machine"} ${c.picked ? "picked" : ""}`}>
+                        <span className="card-kicker">{c.real ? "real answer" : "the fake"}</span>
+                        {c.picked && <span className="pick-stamp">the caller picked this</span>}
+                        <p>{c.text}</p>
+                      </Card>
+                    </div>
+                  </div>
+                ));
+              })()}
             </div>
 
             {/* F4: the roast lands last — the house gets the last word */}

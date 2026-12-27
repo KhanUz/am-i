@@ -76,31 +76,36 @@ async function main() {
   }
 
   // 3. answerer locks in → table sees forging, then asker gets candidates.
-  // AI latency is real now (1–15s), so give the forge generous head-room.
+  // AI latency is real now (1–20s), so give the forge generous head-room.
   answererConn.ws.send(JSON.stringify({ type: "submit_answer", text: "honest human answer here" }));
   const forgeState = await waitFor(answererConn, "forging", null, 2000);
   if (forgeState.type !== "forging") fail("no forging notice");
-  const wait = await waitFor(askerConn, "awaiting_guess", null, 20000);
-  if (!Array.isArray(wait.candidates) || wait.candidates.length !== 2) fail("asker got no candidates");
+  const wait = await waitFor(askerConn, "awaiting_guess", null, 25000);
+  if (!Array.isArray(wait.candidates) || wait.candidates.length < 3) {
+    fail(`asker got no candidates (expected ≥3: 1 real + 2+ bluffs), got ${JSON.stringify(wait.candidates)}`);
+  }
+  if (!wait.candidates.includes("honest human answer here")) {
+    fail("the real answer is missing from the candidate list");
+  }
   const others = await waitFor(answererConn, "awaiting_guess", null, 2000);
   if (others.candidates !== null) fail("non-asker must not receive candidates");
-  console.log("candidates:", wait.candidates.map((c) => JSON.stringify(c)).join(" | "));
+  console.log(`candidates (${wait.candidates.length}):`, wait.candidates.map((c) => JSON.stringify(c)).join(" | "));
 
-  // 4. asker picks a slot → reveal on both sockets, with a roast from the db
-  askerConn.ws.send(JSON.stringify({ type: "submit_guess", choice: "a" }));
+  // 4. asker picks the first card → reveal on both sockets, with a roast
+  askerConn.ws.send(JSON.stringify({ type: "submit_guess", choice: 0 }));
   const aRev = await waitFor(alice, "reveal");
   const bRev = await waitFor(bob, "reveal");
-  const texts = [aRev.reveal.realText, aRev.reveal.aiText];
+  const texts = [aRev.reveal.realText, ...aRev.reveal.aiTexts];
   if (!texts.includes("honest human answer here")) fail("real answer missing from reveal");
-  if (typeof aRev.reveal.aiText !== "string" || aRev.reveal.aiText.length === 0) {
-    fail("ai answer missing from reveal");
+  if (!Array.isArray(aRev.reveal.aiTexts) || aRev.reveal.aiTexts.length < 2) {
+    fail("ai answers missing from reveal");
   }
-  if (aRev.reveal.correct !== (aRev.reveal.realSlot === "a")) fail("correct flag wrong");
+  if (aRev.reveal.correct !== (aRev.reveal.realSlot === 0)) fail("correct flag wrong");
   if (typeof aRev.reveal.roast !== "string" || aRev.reveal.roast.length === 0) {
     fail("reveal.roast missing — content db has no roasts?");
   }
   if (aRev.reveal.roast !== bRev.reveal.roast) fail("roast differs between clients");
-  console.log(`reveal: asker was ${aRev.reveal.correct ? "right" : "fooled"} — roast: "${aRev.reveal.roast}"`);
+  console.log(`reveal: ${aRev.reveal.aiTexts.length} fakes on the table — asker was ${aRev.reveal.correct ? "right" : "fooled"} — roast: "${aRev.reveal.roast}"`);
 
   // 5. next round → round 2 starts
   alice.ws.send(JSON.stringify({ type: "next_round" }));

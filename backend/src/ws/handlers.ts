@@ -181,15 +181,15 @@ function submitAnswer(conn: Connection, msg: AnswerMsg): void {
   const answerer = room.answerer()!;
   answerer.facts.push(text); // growing profile for AI impersonation
 
-  // The house writes its bluff while the table watches — phase: forging.
+  // The house writes its bluffs while the table watches — phase: forging.
   room.phase = "forging";
   room.broadcast({ type: "forging" });
 
-  void impersonate(room.question ?? "", answerer.name, answerer.facts).then((forged) => {
-    // Round died while the AI was thinking (answerer left) → drop the bluff.
+  void impersonate(room.question ?? "", answerer.name, answerer.facts, text).then((forged) => {
+    // Round died while the AI was thinking (answerer left) → drop the bluffs.
     if (room.phase !== "forging" || room.answererId !== answerer.id) return;
-    room.lockAnswer(text, forged.text);
-    // Asker gets the two candidates; everyone else is told to sit tight —
+    room.lockAnswer(text, forged.texts);
+    // Asker gets the shuffled candidates; everyone else is told to sit tight —
     // the slot layout must never reach the other seats.
     for (const p of room.publicList) {
       const target = room.player(p.id);
@@ -207,7 +207,7 @@ function submitGuess(conn: Connection, msg: GuessMsg): void {
   const { room, playerId } = conn;
   if (!room || !playerId) return sendError(conn.ws, "join a room first");
   const choice = msg.choice;
-  if (choice !== "a" && choice !== "b") return sendError(conn.ws, "pick slot a or b");
+  if (!Number.isInteger(choice)) return sendError(conn.ws, "pick a card");
 
   const reveal = room.submitGuess(playerId, choice);
   if (!reveal) return sendError(conn.ws, "no guess is allowed right now");

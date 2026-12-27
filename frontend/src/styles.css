@@ -94,58 +94,6 @@ body {
   color: var(--text);
 }
 
-/* ---------- the shader filter engine (ShaderFilter.tsx) ---------- */
-
-/* capture canvas: holds the drawable stage; fills the viewport so the UI's
-   coordinates match the screen. Its own bitmap is never displayed — the
-   filtered copy on .filter-canvas is what the user sees. */
-.filter-capture {
-  position: fixed;
-  inset: 0;
-  inline-size: 100vw;
-  block-size: 100dvh;
-  display: block;
-}
-
-/* the stage: React portal target inside the capture canvas. Layout happens
-   here, so it must fill the canvas and not clip the app's own scrolling. */
-.filter-stage {
-  width: 100%;
-  height: 100%;
-}
-
-/* the lens: filtered pixels over everything, transparent where alpha is 0.
-   Hidden only when fully faded out — passthrough is the live DOM beneath. */
-.filter-canvas {
-  position: fixed;
-  inset: 0;
-  inline-size: 100vw;
-  block-size: 100dvh;
-  display: block;
-  z-index: 50;
-  pointer-events: none;
-}
-
-/* tiny status pill (bottom-left): filter name + on/off toggle */
-.filter-status {
-  position: fixed;
-  bottom: 12px;
-  left: 12px;
-  z-index: 60;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  background: #12131acc;
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 6px 10px;
-}
-.filter-status-label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
 /* ---------- the living room (shader background) ---------- */
 
 .shader-bg {
@@ -802,6 +750,61 @@ input:user-invalid {
   50% {
     opacity: 1;
     transform: scale(1.15);
+  }
+}
+
+/* ---------- forging (the house is writing) ---------- */
+
+/* three ink dots that fill in sequence — a pen tapping out words */
+.forging-dots {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-block: 14px;
+}
+
+.forging-dots span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--house-ink);
+  opacity: 0.2;
+  animation: ink-fill 1.2s ease-in-out infinite;
+}
+
+.forging-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.forging-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes ink-fill {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+/* the composing line: text shimmering like ink still drying */
+.composing-line {
+  color: var(--ink-muted);
+  animation: composing-fade 2.4s ease-in-out infinite;
+}
+
+@keyframes composing-fade {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
   }
 }
 

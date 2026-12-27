@@ -5,7 +5,6 @@ import type {
   Reveal,
   Role,
   ServerMessage,
-  Slot,
 } from "./protocol.js";
 import { play } from "./sfx";
 
@@ -18,9 +17,11 @@ export interface PlayerInfo {
 }
 
 export interface Candidates {
-  a: string;
-  b: string;
+  /** shuffled candidates: one real answer + N bluffs; indices are slot ids */
+  texts: string[];
 }
+
+export type Slot = number;
 
 export type RoomPhase = "idle" | "connecting" | "in_room" | "error";
 
@@ -76,7 +77,7 @@ export function useRoom() {
         setAnswerer(msg.answerer);
         setQuestion(msg.question);
         setRole("spectator");
-        setCandidates(msg.candidates ? { a: msg.candidates[0], b: msg.candidates[1] } : null);
+        setCandidates(msg.candidates ? { texts: msg.candidates } : null);
         setReveal(msg.reveal);
         break;
       }
@@ -92,11 +93,17 @@ export function useRoom() {
         play("deal"); // cards leaving the deck
         break;
       }
+      case "forging": {
+        // answer locked — the house is composing; swap the answer form out
+        // for the waiting card immediately (AI latency is 1–20s)
+        setGamePhase("forging");
+        break;
+      }
       case "awaiting_guess": {
         setGamePhase("guessing");
         // Candidates are addressed to the asker only; slot order is server-shuffled.
         if (msg.candidates) {
-          setCandidates({ a: msg.candidates[0], b: msg.candidates[1] });
+          setCandidates({ texts: msg.candidates });
         } else {
           setCandidates(null);
         }

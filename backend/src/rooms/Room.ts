@@ -12,13 +12,9 @@ export interface Player {
   score: number;
 }
 
-const SLOTS: Slot[] = ["a", "b"];
-
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
-}
-
-export class Room {
+}export class Room {
   readonly code: string;
   readonly maxPlayers: number;
   readonly createdAt = Date.now();
@@ -45,7 +41,8 @@ export class Room {
   /** roundStartedBy guards against duplicate `next_round` while one is launching */
   private roundStartedBy: string | null = null;
   private realAnswer: string | null = null;
-  private slots: { a: string; b: string; realSlot: Slot } | null = null;
+  /** Shuffled candidates: one real answer + N bluffs. `realSlot` is its index. */
+  private slots: { texts: string[]; realSlot: Slot } | null = null;
   private chosenSlot: Slot | null = null;
   /**
    * Questions already served in this room this cycle — passed to the store so
@@ -164,18 +161,16 @@ export class Room {
   }
 
   /**
-   * Answerer locks in their real answer. The AI impersonation `aiAnswer` is
-   * shuffled into slots a/b at random — nobody but the server knows the layout.
+   * Answerer locks in their real answer. The AI bluffs are shuffled in at
+   * random positions — nobody but the server knows the layout; `realSlot`
+   * records which index the real answer landed on.
    */
-  lockAnswer(realAnswer: string, aiAnswer: string): void {
+  lockAnswer(realAnswer: string, aiAnswers: string[]): void {
     this.realAnswer = realAnswer;
-    const realSlot = pick(SLOTS);
-    const fakeSlot = realSlot === "a" ? "b" : "a";
-    this.slots = { [realSlot]: realAnswer, [fakeSlot]: aiAnswer, realSlot } as {
-      a: string;
-      b: string;
-      realSlot: Slot;
-    };
+    const realSlot = Math.floor(Math.random() * (aiAnswers.length + 1));
+    const texts = [...aiAnswers];
+    texts.splice(realSlot, 0, realAnswer);
+    this.slots = { texts, realSlot };
     this.phase = "guessing";
   }
 
@@ -183,17 +178,17 @@ export class Room {
   submitGuess(guesserId: string, choice: Slot): Reveal | null {
     if (this.phase !== "guessing" || this.slots === null) return null;
     if (guesserId !== this.askerId) return null;
+    if (!Number.isInteger(choice) || choice < 0 || choice >= this.slots.texts.length) return null;
     this.chosenSlot = choice;
     this.phase = "reveal";
-    const fakeSlot: Slot = this.slots.realSlot === "a" ? "b" : "a";
     const correct = choice === this.slots.realSlot;
     return {
       realSlot: this.slots.realSlot,
       chosenSlot: choice,
       correct,
-      realText: this.slots[this.slots.realSlot],
-      aiText: this.slots[fakeSlot],
-      // Roast quip from the DB: "hit" when the asker saw through the AI.
+      realText: this.slots.texts[this.slots.realSlot],
+      aiTexts: this.slots.texts.filter((_, i) => i !== this.slots!.realSlot),
+      // Roast quip from the DB: "hit" when the asker saw through the house.
       roast: store.pickRoast(correct ? "hit" : "miss"),
     };
   }
@@ -205,10 +200,10 @@ export class Room {
     if (store.exhausted(this.playedQuestions)) this.playedQuestions = [];
   }
 
-  /** Candidates shown to the asker while guessing (slot order is shuffled). */
-  candidates(): [string, string] | null {
+  /** Candidates shown to the asker while guessing (order is shuffled). */
+  candidates(): string[] | null {
     if (!this.slots) return null;
-    return [this.slots.a, this.slots.b];
+    return this.slots.texts;
   }
 
   /** Abort an in-flight round (asker/answerer left) back to waiting. */

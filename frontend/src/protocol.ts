@@ -11,14 +11,16 @@ export interface PlayerPublic {
 
 export type GamePhase = "waiting" | "question" | "forging" | "guessing" | "reveal";
 export type Role = "asker" | "answerer" | "spectator";
-export type Slot = "a" | "b";
+/** Answer slot index — 0 is always the real answer; bluffs follow. */
+export type Slot = number;
 
 export interface Reveal {
   realSlot: Slot;
   chosenSlot: Slot;
   correct: boolean;
   realText: string;
-  aiText: string;
+  /** every bluff that was on the table this round */
+  aiTexts: string[];
   /** AI quip on the result — 'hit' when the asker was right, 'miss' when fooled. */
   roast: string | null;
 }
@@ -42,7 +44,7 @@ export type ServerMessage =
       asker: PlayerPublic | null;
       answerer: PlayerPublic | null;
       question: string | null;
-      candidates: [string, string] | null;
+      candidates: string[] | null;
       reveal: Reveal | null;
     }
   | {
@@ -55,7 +57,7 @@ export type ServerMessage =
     }
   /** answerer locked in; the house is writing its bluff (AI in flight) */
   | { type: "forging" }
-  | { type: "awaiting_guess"; candidates: [string, string] | null }
+  | { type: "awaiting_guess"; candidates: string[] | null }
   | {
       type: "reveal";
       round: number;
