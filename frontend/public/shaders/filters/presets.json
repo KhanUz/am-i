@@ -1,0 +1,3 @@
+{
+  "_comment": "Saved knob configs from the tuning panel. Keys are filter names, values are { knobName: value }. The agent writes these when you send a config; localStorage tweaks (from the sliders) win over these at load time."
+}

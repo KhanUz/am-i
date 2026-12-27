@@ -1583,3 +1583,58 @@ input:user-invalid {
   font-size: 12px;
   color: var(--muted);
 }
+
+/* ---------- the knobs panel (live tuning) ---------- */
+
+.filter-knobs {
+  position: fixed;
+  bottom: 52px;
+  left: 12px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 240px;
+  background: #12131ae6;
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.filter-knobs-head {
+  font-size: 11px;
+  color: var(--accent-2);
+  letter-spacing: 0.04em;
+}
+.filter-knob {
+  display: grid;
+  grid-template-columns: 72px 1fr 44px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text);
+}
+.filter-knob-label {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filter-knob-value {
+  text-align: right;
+  font-size: 11px;
+  color: var(--text);
+}
+.filter-knob input[type="range"] {
+  inline-size: 100%;
+  accent-color: var(--accent);
+}
+.filter-knobs-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.filter-knobs-foot .btn {
+  font-size: 12px;
+  padding: 4px 10px;
+}

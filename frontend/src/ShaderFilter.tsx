@@ -59,6 +59,87 @@ export type FilterStatus =
   | { state: "running"; filter: string }
   | { state: "passthrough"; reason: string };
 
+/* ---------- knobs ---------- */
+
+/**
+ * A knob is a uniform a shader declares in its comment header:
+ *
+ *   // @knob u_speed 1.0 0..4 speed
+ *
+ * name, default, min..max, optional human label. The engine parses these
+ * after fetching the .frag, uploads them every frame, and the panel gives
+ * each one a slider. Values persist to localStorage and a presets file can
+ * override the defaults (see loadPresets).
+ */
+export type Knob = {
+  name: string;
+  label: string;
+  def: number;
+  min: number;
+  max: number;
+  step: number;
+};
+
+const KNOB_RE = /^\s*\/\/\s*@knob\s+([A-Za-z_]\w*)\s+(-?[\d.]+)\s+(-?[\d.]+)\.\.\s*(-?[\d.]+)(?:\s+(.*?))?\s*$/gm;
+
+function parseKnobs(src: string): Knob[] {
+  const knobs: Knob[] = [];
+  for (const m of src.matchAll(KNOB_RE)) {
+    const [, name, def, min, max, label] = m;
+    const lo = Number(min);
+    const hi = Number(max);
+    if (Number.isNaN(Number(def)) || lo >= hi) continue;
+    knobs.push({
+      name,
+      label: (label ?? name.replace(/^u_/, "")).trim(),
+      def: Number(def),
+      min: lo,
+      max: hi,
+      step: Math.max((hi - lo) / 200, 0.001),
+    });
+  }
+  return knobs;
+}
+
+/* ---------- knob persistence ---------- */
+
+function storeLoad(key: string): Record<string, number> | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Record<string, number>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSave(key: string, values: Record<string, number>) {
+  try {
+    localStorage.setItem(key, JSON.stringify(values));
+  } catch {
+    /* private mode — knobs just don't persist */
+  }
+}
+
+/**
+ * Presets file: public/shaders/filters/presets.json — saved configs from
+ * the tuning panel ("copy config" → agent saves them here). Missing file
+ * or missing entry just means "use the shader's declared defaults".
+ *
+ * {
+ *   "overlay-test": { "u_warp": 1.4, "u_speed": 0.8 },
+ *   "crt": { "u_curve": 1.6, "u_flicker": 0.2 }
+ * }
+ */
+async function loadPresets(): Promise<Record<string, Record<string, number>>> {
+  try {
+    const res = await fetch("/shaders/filters/presets.json", { cache: "no-store" });
+    if (!res.ok) return {};
+    return (await res.json()) as Record<string, Record<string, number>>;
+  } catch {
+    return {};
+  }
+}
+
 /* ---------- the engine (framework-agnostic) ---------- */
 
 type FilterDom = {
@@ -102,6 +183,11 @@ class ShaderFilterEngine {
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private filterName = "overlay-test";
   private bgColor: [number, number, number] = [0.055, 0.059, 0.075];
+  private knobs: Knob[] = [];
+  private knobValues: Record<string, number> = {};
+  private knobLocs: Record<string, WebGLUniformLocation | null> = {};
+  private presets: Record<string, Record<string, number>> = {};
+  private onKnobsCb: ((knobs: Knob[], values: Record<string, number>) => void) | null = null;
 
   private raf = 0;
   private running = false;
@@ -110,12 +196,18 @@ class ShaderFilterEngine {
   private t0 = performance.now();
   private failures = 0;
   private ejected = false;
+  private disposed = false;
   private dpr = Math.min(window.devicePixelRatio || 1, 2);
   private statusCb: ((s: FilterStatus) => void) | null;
 
-  constructor(dom: FilterDom, statusCb?: (s: FilterStatus) => void) {
+  constructor(
+    dom: FilterDom,
+    statusCb?: (s: FilterStatus) => void,
+    onKnobs?: (knobs: Knob[], values: Record<string, number>) => void,
+  ) {
     this.dom = dom;
     this.statusCb = statusCb ?? null;
+    this.onKnobsCb = onKnobs ?? null;
     const q = new URLSearchParams(window.location.search);
     const name = q.get("filter");
     // opt-in only: no ?filter= in the URL means the engine never boots
@@ -124,7 +216,7 @@ class ShaderFilterEngine {
   }
 
   /** mount the canvases, boot GL, start the loop */
-  init() {
+  async init() {
     if (this.gl || this.ejected) return; // idempotent (StrictMode remounts)
     const { captureCanvas, filterCanvas, stage } = this.dom;
 
@@ -159,6 +251,8 @@ class ShaderFilterEngine {
     );
 
     this.buildTexture();
+    this.presets = await loadPresets();
+    if (this.disposed || this.ejected) return;
     this.loadAndCompile(this.fragUrlFor(this.filterName))
       .then((ok) => {
         if (!ok) return; // eject already fired
@@ -196,6 +290,39 @@ class ShaderFilterEngine {
       this.dom.filterCanvas.style.display = "";
       this.start();
     }
+  }
+
+  /* ----- knobs ----- */
+
+  /** live slider drag — updates the uniform and remembers the tweak */
+  setKnob(name: string, value: number) {
+    this.knobValues[name] = value;
+    storeSave(`shader-knobs:${this.filterName}`, this.knobValues);
+  }
+
+  /** restore one knob to its declared default */
+  resetKnob(name: string) {
+    const k = this.knobs.find((kk) => kk.name === name);
+    if (!k) return;
+    this.setKnob(name, k.def);
+  }
+
+  /** reset every knob of the current filter */
+  resetAllKnobs() {
+    for (const k of this.knobs) this.setKnob(k.name, k.def);
+  }
+
+  /** the panel's "copy config" payload — paste this back to the agent */
+  exportConfig(): string {
+    return JSON.stringify({ filter: this.filterName, knobs: this.knobValues }, null, 2);
+  }
+
+  get knobList() {
+    return this.knobs;
+  }
+
+  get currentKnobValues() {
+    return this.knobValues;
   }
 
   /** give up on filtering: remove canvases, plain DOM carries the page */
@@ -237,6 +364,18 @@ class ShaderFilterEngine {
         return false;
       }
     }
+    // knobs: declared in the .frag header, overridden by presets file,
+    // then by localStorage tweaks (live panel edits)
+    this.knobs = parseKnobs(src);
+    const saved = storeLoad(`shader-knobs:${this.filterName}`);
+    const preset = this.presets[this.filterName] ?? {};
+    this.knobValues = {};
+    for (const k of this.knobs) {
+      const v = saved?.[k.name] ?? preset[k.name] ?? k.def;
+      this.knobValues[k.name] = Math.min(k.max, Math.max(k.min, v));
+    }
+    this.onKnobsCb?.(this.knobs, this.knobValues);
+
     const gl = this.gl;
     if (!gl) return false;
 
@@ -280,6 +419,14 @@ class ShaderFilterEngine {
     gl.uniform1i(this.uniforms.u_scene, 0);
     gl.uniform1f(this.uniforms.u_flip, 0.0); // flip handled at upload
     gl.uniform3f(this.uniforms.u_bg, ...this.bgColor);
+    // knob locations — a missing uniform just yields null and is skipped
+    this.knobLocs = {};
+    for (const k of this.knobs) {
+      if (gl.getUniformLocation(prog, k.name) === null && !src.includes(k.name)) {
+        console.warn(`[shader-filter] knob ${k.name} declared but not used in ${this.filterName}.frag`);
+      }
+      this.knobLocs[k.name] = gl.getUniformLocation(prog, k.name);
+    }
     return true;
   }
 
@@ -349,6 +496,10 @@ class ShaderFilterEngine {
     gl.uniform2f(this.uniforms.u_res, this.dom.filterCanvas.width, this.dom.filterCanvas.height);
     gl.uniform1f(this.uniforms.u_time, (performance.now() - this.t0) * 0.001);
     gl.uniform1f(this.uniforms.u_intensity, this.intensity);
+    for (const k of this.knobs) {
+      const loc = this.knobLocs[k.name];
+      if (loc) gl.uniform1f(loc, this.knobValues[k.name]);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -363,7 +514,7 @@ class ShaderFilterEngine {
   };
 
   private start() {
-    if (this.running || this.ejected || !this.gl || !this.prog) return;
+    if (this.running || this.ejected || this.disposed || !this.gl || !this.prog) return;
     this.running = true;
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -375,6 +526,7 @@ class ShaderFilterEngine {
 
   /** stop everything; the stage node is reused, so keep it connected */
   destroy() {
+    this.disposed = true;
     this.stop();
     document.removeEventListener("visibilitychange", this.onVisibility);
     window.removeEventListener("resize", this.onResize);
@@ -401,6 +553,10 @@ export default function ShaderFilter({
     new URLSearchParams(window.location.search).has("nofilter");
   const [status, setStatus] = useState<FilterStatus>({ state: "loading" });
   const [on, setOn] = useState(true);
+  const [knobs, setKnobs] = useState<Knob[]>([]);
+  const [values, setValues] = useState<Record<string, number>>({});
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   // the DOM skeleton is created once and kept across remounts
   const [dom] = useState(createFilterDom);
@@ -408,7 +564,10 @@ export default function ShaderFilter({
 
   useLayoutEffect(() => {
     if (bypass) return;
-    const engine = new ShaderFilterEngine(dom, setStatus);
+    const engine = new ShaderFilterEngine(dom, setStatus, (kk, vv) => {
+      setKnobs(kk);
+      setValues({ ...vv });
+    });
     engineRef.current = engine;
     engine.init();
     return () => {
@@ -426,6 +585,17 @@ export default function ShaderFilter({
         ? `passthrough — ${status.reason}`
         : "filter loading…";
 
+  const copyConfig = () => {
+    const text = engineRef.current?.exportConfig() ?? "";
+    navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      },
+      () => window.setTimeout(() => setCopied(false), 0),
+    );
+  };
+
   return (
     <>
       {createPortal(children, dom.stage)}
@@ -442,6 +612,42 @@ export default function ShaderFilter({
           >
             {on ? "filter on" : "filter off"}
           </button>
+          {knobs.length > 0 && (
+            <button className="btn subtle" onClick={() => setPanelOpen(!panelOpen)}>
+              knobs
+            </button>
+          )}
+        </div>
+      )}
+      {showStatus && panelOpen && knobs.length > 0 && (
+        <div className="filter-knobs">
+          <div className="filter-knobs-head machine">knobs — {status.state === "running" ? status.filter : ""}</div>
+          {knobs.map((k) => (
+            <label key={k.name} className="filter-knob">
+              <span className="filter-knob-label">{k.label}</span>
+              <input
+                type="range"
+                min={k.min}
+                max={k.max}
+                step={k.step}
+                value={values[k.name] ?? k.def}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setValues((prev) => ({ ...prev, [k.name]: v }));
+                  engineRef.current?.setKnob(k.name, v);
+                }}
+              />
+              <span className="filter-knob-value machine">{(values[k.name] ?? k.def).toFixed(2)}</span>
+            </label>
+          ))}
+          <div className="filter-knobs-foot">
+            <button className="btn subtle" onClick={() => engineRef.current?.resetAllKnobs()}>
+              reset
+            </button>
+            <button className="btn subtle" onClick={copyConfig}>
+              {copied ? "copied!" : "copy config"}
+            </button>
+          </div>
         </div>
       )}
     </>
