@@ -87,10 +87,10 @@ void main() {
   // block displacement: macroblocks slide on corruption beats
   vec2 block = floor(fuv * u_res / max(8.0, 24.0 - 8.0 * u_blocks));
   float jump = step(0.82 - 0.12 * u_blocks * wake, hash(block + vec2(frozen * 7.0, 1.3)));
-  vec2 slide = vec2(hash(block + vec2(frozen, 4.2)) - 0.5, 0.0) * 0.05 * jump;
+  vec2 slide = vec2(hash(block + vec2(frozen, 4.2)) - 0.5, 0.0) * 0.05 * jump * wake;
 
   // horizontal tear bands
-  float band = step(0.94 - 0.04 * u_blocks * wake, hash(vec2(floor(fuv.y * 24.0), frozen)));
+  float band = step(0.94 - 0.04 * u_blocks * wake, hash(vec2(floor(fuv.y * 24.0), frozen))) * wake;
 
   fuv += slide + vec2(band * (hash(vec2(frozen, 2.0)) - 0.5) * 0.12, 0.0);
 
