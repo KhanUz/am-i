@@ -20,7 +20,9 @@ export interface Strings {
   howItWorks: string;
   waitingForPlayers: string;
   seated: (n: number) => string;
+  seatedReady: (n: number) => string;
   startRound: string;
+  startGame: string;
   roundNum: (n: number) => string;
   weAsk: string;
   yourRealAnswer: string;
@@ -86,7 +88,9 @@ export const STRINGS: Record<Lang, Strings> = {
       "how it works: we deal a question. one of you answers privately. we stack more answers in their voice — the caller has to spot the real one.",
     waitingForPlayers: "waiting for players",
     seated: (n: number) => `${n} seated — need 2 to start. share the code`,
+    seatedReady: (n: number) => `${n} seated — ready to play. share the code`,
     startRound: "start round",
+    startGame: "start game",
     roundNum: (n: number) => `round ${n}`,
     weAsk: "we ask",
     yourRealAnswer: "your real answer — nobody else sees it",
@@ -167,7 +171,9 @@ export const STRINGS: Record<Lang, Strings> = {
       "玩法：系统出题。你们中的一人私下作答。系统会用 ta 的语气编出好几个答案——猜的人要找出真话。",
     waitingForPlayers: "等待玩家",
     seated: (n: number) => `已入座 ${n} 人——需要 2 人开局。把代码分享给朋友`,
+    seatedReady: (n: number) => `已入座 ${n} 人——可以开始了。把代码分享给朋友`,
     startRound: "开始本轮",
+    startGame: "开始游戏",
     roundNum: (n: number) => `第 ${n} 轮`,
     weAsk: "提问",
     yourRealAnswer: "你的真实回答——没人看得见",

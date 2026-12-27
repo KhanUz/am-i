@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Slot } from "./protocol";
 import { useRoom } from "./useRoom";
 import ShaderBackground from "./ShaderBackground";
-import { play, isMuted, setMuted, onMuteChange } from "./sfx";
+import { play, isMuted, setMuted, onMuteChange, startMusic } from "./sfx";
 
 /* ---------- small pieces ---------- */
 
@@ -171,6 +171,20 @@ export default function App() {
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
+  }, []);
+
+  useEffect(() => {
+    const unlock = () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      startMusic();
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
   }, []);
 
   // F1: a shared link carries ?room=CODE — prefill and point at the name field.
@@ -365,8 +379,8 @@ export default function App() {
             <div className="pulse-dot" />
             <h2>{t.waitingForPlayers}</h2>
             {/* F12: seats fill as players join — the recruiting screen shows progress */}
-            <div className="seats" aria-label={`${room.players.length} of 5 seats filled`}>
-              {Array.from({ length: 5 }, (_, i) => {
+            <div className="seats" aria-label={`${Math.min(room.players.length, 2)} of 2 seats filled`}>
+              {Array.from({ length: 2 }, (_, i) => {
                 const p = room.players[i];
                 return (
                   <span key={i} className={`seat ${p ? "filled" : ""} ${p?.id === room.you?.id ? "is-you" : ""}`}>
@@ -376,19 +390,20 @@ export default function App() {
               })}
             </div>
             <p className="muted">
-              {t.seated(room.players.length)} <b>{room.roomCode}</b>.
+              {room.players.length >= 2
+                ? <>{t.seatedReady(room.players.length)} <b>{room.roomCode}</b>.</>
+                : <>{t.seated(room.players.length)} <b>{room.roomCode}</b>.</>}
             </p>
-            {room.players.length >= 2 && (
-              <button
-                className="btn primary"
-                onClick={() => {
-                  play("deal");
-                  room.nextRound();
-                }}
-              >
-                {t.startRound}
-              </button>
-            )}
+            <button
+              className="btn primary"
+              disabled={room.players.length < 2}
+              onClick={() => {
+                play("deal");
+                room.nextRound();
+              }}
+            >
+              {t.startGame}
+            </button>
             {/* F10: the rules travel with the room — link-joiners land here */}
             <p className="how-this-works">{t.howItWorks}</p>
             {/* the house talks while you wait */}
