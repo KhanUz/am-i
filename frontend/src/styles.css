@@ -1,0 +1,1450 @@
+:root {
+  color-scheme: dark;
+  /* the room: dark stock — the table itself */
+  --bg: #0e0f13;
+  --text: #e7e9ee;
+  --muted: #8b90a0;
+  --border: #2a2e3a;
+  /* the house's violet, two presses: bright on dark stock, pressed dark as
+     ink on paper. every purple in the app derives from this pair. */
+  --accent: #7c6cff;
+  --accent-2: #9d8fff;
+  --house-ink: #4d3fb8;
+  --house-ink-deep: #2c2447;
+  /* the verdicts, two presses: screen colors for the dark table, ink for
+     paper (win-ink tuned to hold AA on cream and on the green-washed card) */
+  --win: #4cc38a;
+  --win-ink: #1b6b47;
+  --lose: #ff6b6b;
+  --lose-ink: #a03434;
+  --lose-ink-deep: #7a2020;
+  /* paper stock: cards are physical things on the table — cream fiber for
+     what humans hold */
+  --paper: #ece5d6;
+  --paper-2: #ded5c2;
+  --ink: #23262f;
+  --ink-muted: #5e6169;
+  /* the house's printed stock — what the machine itself prints on */
+  --machine: #1a1c24;
+  --machine-deep: #12131a;
+  /* ---- faces: the complete surface recipes, defined once ----
+     each stock wears its fiber + gradient everywhere it appears, so a card
+     is never "almost the same cream" from one rule to the next */
+  --face-paper:
+    var(--fiber),
+    linear-gradient(168deg, var(--paper) 78%, var(--paper-2));
+  --face-machine:
+    var(--fiber),
+    linear-gradient(168deg, var(--machine) 78%, var(--machine-deep));
+  --face-paper-win:
+    var(--fiber),
+    linear-gradient(168deg, color-mix(in oklab, var(--win) 14%, var(--paper)) 78%, var(--paper-2));
+  --face-paper-lose:
+    var(--fiber),
+    linear-gradient(168deg, color-mix(in oklab, var(--lose) 14%, var(--paper)) 78%, var(--paper-2));
+  /* the armed slot: house ink washed into the cream */
+  --face-paper-violet:
+    var(--fiber),
+    linear-gradient(168deg, color-mix(in oklab, var(--house-ink) 16%, var(--paper)) 78%, var(--paper-2));
+
+  /* ---- elevations: one shadow language, three heights ----
+     contact / resting / lifted; the ring is ink-line, not glow */
+  --shadow-contact: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-rest: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 18px rgb(0 0 0 / 0.45);
+  --shadow-rest-lifted: 0 2px 3px rgb(0 0 0 / 0.5), 0 8px 22px rgb(0 0 0 / 0.5);
+  --shadow-lifted: 0 2px 3px rgb(0 0 0 / 0.5), 0 8px 20px rgb(0 0 0 / 0.5);
+  /* rings: a pressed edge on any stock, thicker when the card is chosen */
+  --ring: 0 0 0 1px rgb(0 0 0 / 0.35);
+  --ring-selected: 0 0 0 2px var(--house-ink);
+  --fiber: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.07'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* The machine's voice (F25): everything the ai wrote gets its own face.
+   Monospace + slightly tighter leading reads "generated" against the
+   humanist UI type. */
+.machine,
+.machine p,
+.machine .question-text {
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas,
+    monospace;
+  letter-spacing: -0.01em;
+}
+
+/* The table's voice: big human headlines get a display serif — the felt
+   reads print, not a browser default. House mono stays untouched. The HUD
+   mark is the same .logo element, so it follows for brand consistency. */
+.logo,
+.card.verdict h2,
+.card.center h2 {
+  font-family: "Playfair Display", Georgia, serif;
+}
+
+.machine .card-kicker {
+  color: var(--accent-2);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- the living room (shader background) ---------- */
+
+.shader-bg {
+  position: fixed;
+  inset: 0;
+  inline-size: 100vw;
+  block-size: 100dvh;
+  z-index: -1;
+  display: block;
+  /* no fallback paint needed: body's --bg sits behind it */
+}
+
+/* Single focus style for every interactive element: bright violet on the
+   dark room, house ink on paper — one ring that adapts to the stock under it. */
+:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.hud :focus-visible,
+.lobby-pane :focus-visible,
+.card :focus-visible {
+  outline-color: var(--house-ink);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* muted text that sits ON paper — ink, not screen gray */
+.ink-muted,
+.card .muted {
+  color: var(--ink-muted);
+}
+
+/* ---------- lobby: the table before the deal ---------- */
+
+.lobby {
+  justify-content: center;
+  align-items: safe center;
+  gap: 20px;
+  padding: 24px;
+  text-align: center;
+}
+
+.lobby-head {
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
+  gap: 8px;
+}
+
+.logo {
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+/* felt-heading logo: white type with the house's violet eye on the "i" */
+.logo.big {
+  font-size: clamp(40px, 8vw, 64px);
+  letter-spacing: 1px;
+  margin: 0;
+  text-shadow: 0 2px 24px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.logo-q {
+  color: var(--accent-2);
+  font-style: normal;
+}
+
+.lobby-split {
+  display: flex;
+  align-items: stretch;
+  gap: 28px;
+  inline-size: 100%;
+  max-inline-size: 640px;
+}
+
+/* signup cards: cream stock, dealt askew, shadows like real cards */
+.lobby-pane {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: safe center;
+  gap: 12px;
+  min-inline-size: 0;
+  background: var(--face-paper);
+  border-radius: 3px;
+  padding: 24px 20px 28px;
+  color: var(--ink);
+  box-shadow:
+    var(--shadow-rest-lifted),
+    var(--ring);
+  animation: card-deal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.lobby-pane:nth-child(1) {
+  rotate: -0.8deg;
+}
+
+.lobby-pane:nth-child(2) {
+  rotate: 0.7deg;
+  animation-delay: 0.12s;
+}
+
+.lobby-pane .card-kicker {
+  color: var(--ink-muted);
+}
+
+/* matching widths so both panes line up */
+.lobby-pane input {
+  inline-size: min(260px, 100%);
+}
+
+.logo {
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.tagline {
+  color: var(--muted);
+  margin: 0 0 18px;
+  text-wrap: balance;
+}
+
+/* One input style, defined once: every field is written directly onto the
+   card stock — transparent face so it takes on whatever paper it sits on
+   (plain cream, the green private wash, the HUD), with the 2px ink rule as
+   the only affordance. No side borders, square corners, ink type.
+   (16px: iOS Safari zooms the viewport on focus below this size — the old
+   card override at 15px tripped it.) */
+input,
+textarea {
+  background: transparent;
+  border: none;
+  border-block-end: 2px solid var(--ink-muted);
+  border-radius: 0;
+  color: var(--ink);
+  padding: 10px 2px;
+  font: inherit;
+  font-size: 16px;
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+textarea {
+  resize: none;
+  inline-size: 100%;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  border-block-end-color: var(--ink);
+  outline: none;
+  box-shadow: none;
+}
+
+input:user-invalid {
+  border-color: var(--lose-ink);
+}
+
+.code-input {
+  inline-size: 7.5em; /* 4 letters at 4px letter-spacing + padding */
+  text-align: center;
+  letter-spacing: 4px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.btn {
+  background: var(--machine);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text);
+  padding: 10px 18px;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+/* buttons answer the hand: a small lift on the dark table, never a glow */
+.btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--machine) 55%, var(--border));
+  border-color: var(--muted);
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: white;
+  /* F21: one container-based regime — cards stretch it, lobby centers it */
+  inline-size: min(260px, 100%);
+}
+
+.lobby-pane .btn.primary {
+  margin-block-start: auto; /* anchor the CTA — both panes fill edge to edge */
+}
+
+.lobby-pane .btn.primary,
+.card.action .btn.primary,
+.card.center .btn.primary,
+.center-btn.btn.primary {
+  /* deal-in / lock / next-round: an inked stamp on paper stock */
+  background: var(--house-ink-deep);
+  color: color-mix(in srgb, var(--accent-2) 82%, white);
+  border: none;
+  border-radius: 3px;
+  box-shadow: var(--shadow-contact), 0 3px 10px rgb(0 0 0 / 0.35);
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.lobby-pane .btn.primary:hover,
+.card.action .btn.primary:hover,
+.card.center .btn.primary:hover,
+.center-btn.btn.primary:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 2px 3px rgb(0 0 0 / 0.4),
+    0 6px 14px rgb(0 0 0 / 0.4);
+}
+
+.lobby-pane .btn.primary:active,
+.card.action .btn.primary:active,
+.card.center .btn.primary:active,
+.center-btn.btn.primary:active {
+  transform: translateY(1px);
+}
+
+/* a disabled stamp is still stock — dimmed ink, not a washed-out web pill */
+.btn.primary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--house-ink-deep) 26%, var(--paper-2));
+  color: color-mix(in srgb, var(--ink) 52%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+/* F1: the card/center stamp rule out-ranks the base disabled rule on
+   specificity (4 classes vs 3), so it needs its own disabled face —
+   otherwise "lock answer" reads fully inked while dead */
+.card.action .btn.primary:disabled,
+.card.center .btn.primary:disabled,
+.center-btn.btn.primary:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--house-ink-deep) 26%, var(--paper-2));
+  color: color-mix(in srgb, var(--ink) 52%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transform: none; /* dead ink doesn't lift on hover */
+}
+
+.btn.subtle {
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--accent-2);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 3px;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.btn.subtle:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+
+/* on the HUD's paper the subtle buttons ink themselves instead of glowing */
+.hud .btn.subtle {
+  color: var(--house-ink);
+  border-color: color-mix(in srgb, var(--house-ink) 45%, transparent);
+}
+
+.hud .btn.subtle:not(:disabled):hover {
+  background: color-mix(in srgb, var(--house-ink) 10%, transparent);
+  color: var(--house-ink-deep);
+}
+
+.hud .btn.subtle.danger {
+  color: var(--lose-ink);
+  border-color: color-mix(in srgb, var(--lose-ink) 55%, transparent);
+}
+
+.hud .btn.subtle.danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--lose-ink) 10%, transparent);
+  color: var(--lose-ink-deep);
+  border-color: var(--lose-ink);
+}
+
+/* the keyboard hint rides inside the stamp — a quiet second voice, dimmed */
+.btn-kbd {
+  margin-inline-start: 8px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.55;
+}
+
+/* confirm text sits on the HUD's paper — ink, not screen gray */
+.hud .confirm-text {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.rejoin {
+  margin-block-start: 4px;
+}
+
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px;
+  /* inked in red onto the HUD's paper — dark red text/tint on cream */
+  background: color-mix(in oklab, var(--lose-ink) 10%, transparent);
+  border: 1px solid var(--lose-ink);
+  border-radius: 3px;
+  font-size: 14px;
+  color: var(--lose-ink-deep);
+}
+
+.banner-close {
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+/* ---------- private answer card (F16) ---------- */
+
+.card.private {
+  background: var(--face-paper-win);
+}
+
+.card.private .card-kicker {
+  color: var(--win-ink); /* green inked onto paper — AA on cream */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card.private .lock {
+  font-size: 13px;
+  flex-shrink: 0; /* F6: the padlock never gets squeezed or wrapped alone */
+}
+
+/* ---------- char counter (F24) ---------- */
+.char-counter {
+  font-size: 12px;
+  color: var(--ink-muted);
+  align-self: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.char-counter.near {
+  color: var(--lose-ink); /* red ink on paper */
+  font-weight: 700;
+}
+
+.error {
+  color: var(--lose);
+  font-size: 14px;
+}
+
+/* ---------- header / round strip ---------- */
+
+/* The HUD is the player's chrome — same cream stock as the cards the player
+   holds, so toolbar and input surfaces share one identity. Black stock stays
+   reserved for what the house itself prints (questions, the fake). */
+.hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  background: var(--face-paper);
+  border-radius: 3px;
+  color: var(--ink);
+  box-shadow:
+    var(--shadow-rest),
+    var(--ring);
+  animation: card-deal 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud {
+    animation: none;
+  }
+}
+
+.hud-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.hud-spacer {
+  flex: 1;
+}
+
+/* the HUD's chrome inks onto paper: sound icon in ink, logo in serif ink */
+.sound-toggle {
+  background: none;
+  border: none;
+  font-size: 17px;
+  cursor: pointer;
+  padding: 2px;
+  color: var(--ink);
+  opacity: 0.75;
+  transition: opacity 0.2s, transform 0.15s;
+}
+
+.sound-toggle:hover {
+  opacity: 1;
+  transform: scale(1.12);
+}
+
+/* the logo mark on the HUD's paper stock */
+.hud .logo {
+  color: var(--ink);
+}
+
+/* the house's small talk on the waiting screen */
+.house-whisper {
+  margin: 0;
+  font-size: 13px;
+  color: var(--house-ink); /* purple ink on cream stock */
+  opacity: 0.9;
+  animation: whisper-in 0.6s ease both;
+}
+
+@keyframes whisper-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 0.85;
+    transform: none;
+  }
+}
+
+/* ---------- the eye of the house (title screen only) ---------- */
+
+/* the in-room eye is gone from the HUD; moods beyond idle were its tells.
+   The lobby eye is idle-only, so mood variants and their animations die too. */
+.house-eye {
+  position: relative;
+  inline-size: 64px;
+  block-size: 40px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg) 60%, var(--machine));
+  border: 1px solid var(--border);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  transition: block-size 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.house-eye.mood-idle {
+  animation: eye-blink 5.5s infinite;
+}
+
+.eye-ball {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: grid;
+  place-items: center;
+  transform: translateX(var(--look-x, 0));
+  transition: transform 0.18s ease-out;
+}
+
+.eye-pupil {
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+@keyframes eye-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+
+/* ---------- house vs table tally ---------- */
+
+/* the inline tally rides at the end of the round strip */
+.tally-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.tally {
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tally.house-side {
+  color: var(--house-ink); /* house inked onto paper — AA on cream */
+}
+
+.tally.table-side {
+  color: var(--win-ink); /* table inked onto paper — AA on cream */
+}
+
+.tally-vs {
+  color: var(--ink-muted);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+/* the reveal foot sits on the dark table, not on paper — back to light ink */
+.reveal-foot .tally.house-side {
+  color: var(--accent-2);
+}
+
+.reveal-foot .tally.table-side {
+  color: var(--win);
+}
+
+.reveal-foot .tally-vs {
+  color: var(--muted);
+}
+
+.reveal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+/* the code pill: the room's stamp — square corners like every card, dashed
+   purple ink, white lift on the paper */
+.code-pill {
+  background: rgb(255 255 255 / 0.25);
+  border: 1px dashed var(--house-ink);
+  color: var(--house-ink);
+  border-radius: 3px;
+  padding: 3px 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  cursor: copy;
+  transition: border-color 0.2s, color 0.2s, background 0.2s, transform 0.15s;
+}
+
+.code-pill:not(:disabled):hover {
+  transform: translateY(-1px);
+  border-color: var(--house-ink-deep);
+  color: var(--house-ink-deep);
+  background: rgb(255 255 255 / 0.4);
+}
+
+.code-pill.copied {
+  border-style: solid;
+  border-color: var(--win-ink);
+  color: var(--win-ink);
+  background: color-mix(in oklab, var(--win-ink) 12%, transparent);
+  animation: pill-pop 0.35s ease;
+}
+
+.code-pill.copied::after {
+  content: " ✓";
+  letter-spacing: 0;
+}
+
+@keyframes pill-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.round-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px 2px;
+  border-block-start: 1px solid color-mix(in srgb, var(--ink-muted) 35%, transparent);
+  font-size: 13px;
+  color: var(--ink-muted);
+  flex-wrap: wrap;
+}
+
+/* the round number is the house's mark — machine type, purple ink on paper */
+.round-num {
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas,
+    monospace;
+  color: var(--house-ink);
+  font-weight: 700;
+}
+
+/* ---------- pulse (waiting) ---------- */
+
+/* on paper the pulse inks itself — bright violet would shimmer on cream */
+.card .pulse-dot {
+  background: var(--house-ink);
+}
+
+.pulse-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* ---------- role badge ---------- */
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.role-hint {
+  font-weight: 500;
+  opacity: 0.85;
+  letter-spacing: 0.2px;
+}
+
+/* ---------- seats (F12) ---------- */
+
+.seats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.seat {
+  min-inline-size: 64px;
+  padding: 6px 12px;
+  border-radius: 3px;
+  border: 1px dashed color-mix(in srgb, var(--ink-muted) 60%, transparent);
+  color: var(--ink-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.seat.filled {
+  border: 1px solid color-mix(in srgb, var(--ink-muted) 45%, transparent);
+  color: var(--ink);
+  background: transparent;
+}
+
+.seat.is-you {
+  border-color: var(--win-ink);
+  color: var(--win-ink);
+  background: color-mix(in srgb, var(--win-ink) 8%, transparent);
+}
+
+.pane-nudge {
+  margin: 0;
+  color: var(--lose-ink);
+  font-size: 13px;
+}
+
+/* ---------- machine profile visibility (F11) ---------- */
+
+/* the house's file, printed on its own question card — machine type,
+   light purple ink on the black stock */
+.machine-knows {
+  margin: 0;
+  align-self: flex-start;
+  font-family: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas,
+    monospace;
+  font-size: 12px;
+  color: var(--accent-2);
+  opacity: 0.85;
+}
+@media (max-width: 560px) {
+  .machine-knows {
+    display: none; /* the question card stays lean on phones */
+  }
+}
+
+/* ---------- how-this-works ---------- */
+
+.how-this-works {
+  margin: 4px 0 0;
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--ink-muted) 55%, transparent);
+  border-radius: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  max-inline-size: 46ch;
+  text-wrap: pretty;
+}
+
+.role-badge.asker {
+  background: color-mix(in oklab, var(--house-ink) 12%, transparent);
+  color: var(--house-ink);
+  border: 1px solid var(--house-ink);
+}
+
+.role-badge.answerer {
+  background: color-mix(in oklab, var(--win-ink) 12%, transparent);
+  color: var(--win-ink);
+  border: 1px solid var(--win-ink);
+}
+
+.role-badge.spectator {
+  background: transparent;
+  color: var(--ink-muted);
+  border: 1px dashed color-mix(in srgb, var(--ink-muted) 60%, transparent);
+}
+
+/* ---------- cards ---------- */
+
+.table {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Vertically center short content in the table; auto margins collapse to 0
+   when content overflows, so nothing gets clipped. */
+.table > :first-child {
+  margin-block-start: auto;
+}
+
+.table > :last-child {
+  margin-block-end: auto;
+}
+
+.card {
+  /* paper stock: cream fiber, ink-on-paper type, a card you could pick
+     up — sits ON the table, not IN a dashboard. Face and elevation are
+     tokens, defined once at :root */
+  position: relative;
+  background: var(--face-paper);
+  border: none;
+  border-radius: 3px;
+  padding: 18px 18px 20px;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow:
+    var(--shadow-rest),
+    var(--ring);
+  /* dealt onto the table: tossed in with a settle */
+  animation: card-deal 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* every card lands a touch askew — human hands, not a machine grid.
+   Nudged by :nth-child so a row of cards doesn't tilt in lockstep. */
+.card:nth-child(3n + 1) {
+  rotate: -0.35deg;
+}
+
+.card:nth-child(3n + 2) {
+  rotate: 0.3deg;
+}
+
+@keyframes card-deal {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px) rotate(-2.4deg) scale(0.96);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    animation: none;
+  }
+}
+
+/* the house's printed stock: black card, purple ink, same fiber */
+.card.machine {
+  background: var(--face-machine);
+  color: var(--text);
+}
+
+.card.machine .question-text {
+  color: var(--text);
+}
+
+.card.center {
+  align-items: safe center;
+  text-align: center;
+  justify-content: center;
+}
+
+.card-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+/* the question is the house's printed stock — same black paper it prints
+   the fake on; purple ink for its type */
+.card.question {
+  border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  background: var(--face-machine);
+}
+
+.card.question .question-text {
+  color: var(--text);
+}
+
+.question-text {
+  margin: 0;
+  font-size: clamp(17px, 3vw + 6px, 20px);
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+  color: var(--ink);
+  /* the question stays at reading measure even on a wide card */
+  max-inline-size: 52ch;
+}
+
+/* the roast is the house's spoken line — same discipline */
+.roast {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-style: italic;
+  color: var(--accent-2);
+  text-wrap: balance;
+  align-self: center;
+  text-align: center;
+  max-inline-size: 46ch;
+}
+
+/* inputs ON paper: the base field rule above already inks fields; contexts
+   only adjust spacing — the answer textarea sits above the char counter */
+.card.action textarea {
+  margin-block-end: 4px;
+}
+
+.card.action .btn.primary {
+  /* F21: full-width inside action cards; lobby/center contexts use the base rule */
+  inline-size: 100%;
+}
+
+/* standings after each round — the scoreboard line on the verdict card */
+.standings {
+  margin: 0;
+  padding-block-start: 8px;
+  border-block-start: 1px dashed color-mix(in srgb, var(--ink-muted) 45%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+
+/* ---------- slots (guessing) ---------- */
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+
+.slot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  background: var(--face-paper);
+  border: none;
+  border-radius: 3px;
+  padding: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow:
+    var(--shadow-contact),
+    0 4px 12px rgb(0 0 0 / 0.4),
+    var(--ring);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+@media (hover: hover) {
+  .slot-card:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 2px 3px rgb(0 0 0 / 0.5),
+      0 8px 20px rgb(0 0 0 / 0.5),
+      var(--ring);
+  }
+}
+
+.slot-card:active {
+  transform: translateY(1px);
+}
+
+/* F19: armed state — first tap highlights, second tap confirms */
+.slot-card.armed {
+  background: var(--face-paper-violet);
+  box-shadow:
+    var(--shadow-contact),
+    0 4px 12px rgb(0 0 0 / 0.4),
+    var(--ring-selected);
+}
+
+.slot-card {
+  animation: slot-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes slot-in {
+  /* dealt one after the other: tossed from the deck, slight turn */
+  from {
+    opacity: 0;
+    transform: translateY(-14px) rotate(-1.6deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.slot-confirm {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--house-ink); /* accent inked onto paper — AA on cream */
+}
+
+.slot-letter {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--house-ink);
+  letter-spacing: 1px;
+}
+
+/* ---------- reveal ---------- */
+
+/* F4: the reveal is the peak — its own scale, its own stage.
+   .reveal-stage replaces the default .table auto-margin centering with a
+   proper staged column. */
+.reveal-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-block: auto;
+  inline-size: 100%;
+}
+
+.reveal-stage > .verdict-band {
+  animation: stage-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reveal-stage > .reveal-grid {
+  animation: stage-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both;
+}
+
+.reveal-stage > .roast {
+  animation: stage-in 0.45s cubic-bezier(0.1, 0.8, 0.3, 1) 0.7s both;
+}
+
+.reveal-stage > .reveal-foot {
+  animation: stage-in 0.4s ease 0.85s both;
+}
+
+.reveal-stage > .center-btn {
+  animation: stage-in 0.4s ease 1s both;
+}
+
+/* the stamp band: a full-width strip the verdict card sits inside */
+.verdict-band {
+  position: relative;
+  padding: 0;
+}
+
+/* rubber stamp — slams in rotated, like a case file getting marked */
+.verdict-stamp {
+  position: absolute;
+  inset-inline-end: 18px;
+  inset-block-start: -14px;
+  z-index: 2;
+  padding: 6px 16px;
+  border: 3px solid currentColor;
+  border-radius: 6px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  transform: rotate(-8deg);
+  animation: stamp-slam 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+}
+
+.card.verdict.lose h2 b {
+  color: var(--lose-ink); /* red inked onto paper — AA on cream */
+}
+
+.verdict-band.win .verdict-stamp {
+  color: var(--win-ink); /* stamp ink: dark green on paper stock */
+}
+
+.verdict-band.lose .verdict-stamp {
+  color: var(--lose-ink);
+}
+
+@keyframes stamp-slam {
+  0% {
+    opacity: 0;
+    transform: rotate(-8deg) scale(2.4);
+  }
+  60% {
+    opacity: 1;
+    transform: rotate(-8deg) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-8deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verdict-stamp {
+    animation: none;
+  }
+}
+
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* verdict: big enough to be the headline the room reads at a glance */
+.card.verdict h2 {
+  margin: 0;
+  font-size: clamp(26px, 5vw + 8px, 40px);
+  line-height: 1.15;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.card.verdict.win {
+  background: var(--face-paper-win);
+}
+
+.card.verdict.win h2 b {
+  color: var(--win-ink); /* win inked onto paper — AA on cream */
+}
+
+.card.verdict.lose {
+  background: var(--face-paper-lose);
+}
+
+/* F23: stamp on whichever card the caller chose. F5: it's a rubber stamp,
+   not a web pill — square corners, thick border, slightly askew. */
+.pick-stamp {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--house-ink);
+  border: 2px solid var(--house-ink);
+  transform: rotate(-2deg);
+  animation: stamp-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0.45s both;
+}
+
+/* the rotate lives in the keyframes: a filling animation overrides the
+   static transform, so the askew tilt must survive the settle */
+@keyframes stamp-in {
+  from {
+    opacity: 0;
+    transform: rotate(-2deg) scale(1.6);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(-2deg) scale(1);
+  }
+}
+
+.card.picked {
+  box-shadow:
+    var(--shadow-rest),
+    var(--ring-selected);
+}
+
+.card.reveal p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.reveal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+}
+
+/* the dealt pair should read as cut to the same height */
+.reveal-grid .flip {
+  display: grid;
+}
+
+.reveal-grid .flip > .flip-back {
+  block-size: 100%;
+}
+
+.reveal-grid .flip > .flip-back > .card {
+  block-size: 100%;
+}
+
+/* ---- the flip: reveal cards are dealt face-down, then turned over ---- */
+
+.flip {
+  position: relative;
+  perspective: 900px;
+}
+
+.flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-back {
+  /* the real card rides on the flipping wrapper */
+  transform: rotateY(180deg);
+}
+
+.flip-front {
+  position: absolute;
+  inset: 0;
+  /* the house's card-back: black stock, violet weave, centered ? */
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(
+      45deg,
+      color-mix(in srgb, var(--accent) 8%, transparent) 0 10px,
+      transparent 10px 20px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      color-mix(in srgb, var(--accent) 8%, transparent) 0 10px,
+      transparent 10px 20px
+    ),
+    var(--face-machine);
+  box-shadow:
+    var(--shadow-rest),
+    var(--ring);
+}
+
+.card-back-mark {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 44px;
+  font-weight: 800;
+  color: var(--accent-2);
+  opacity: 0.55;
+  border: 2px solid var(--accent-2);
+  border-radius: 50%;
+  inline-size: 72px;
+  block-size: 72px;
+  display: grid;
+  place-items: center;
+}
+
+/* the turn: wrapper flips at its stage delay; faces are pre-rotated */
+.flip {
+  animation: card-deal 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flip .flip-back {
+  animation: flip-turn 0.7s cubic-bezier(0.22, 1, 0.36, 1) var(--flip-delay, 0.3s) both;
+}
+
+.flip .flip-front {
+  animation: flip-turn-front 0.7s cubic-bezier(0.22, 1, 0.36, 1) var(--flip-delay, 0.3s) both;
+}
+
+@keyframes flip-turn {
+  from {
+    transform: rotateY(180deg);
+  }
+  to {
+    transform: rotateY(0deg);
+  }
+}
+
+@keyframes flip-turn-front {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(180deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip .flip-back {
+    animation: none;
+    transform: none;
+  }
+
+  .flip .flip-front {
+    animation: none;
+    display: none;
+  }
+}
+
+.card.reveal.real {
+  background: var(--face-paper-win);
+}
+
+.card.reveal.real .card-kicker {
+  color: var(--win-ink);
+}
+
+.card.reveal.ai {
+  /* the fake is the house's stock: black card, purple ink */
+  background: var(--face-machine);
+}
+
+.card.reveal.ai .card-kicker {
+  color: var(--accent-2);
+}
+
+.card.reveal.ai p {
+  color: var(--text);
+}
+
+/* the stamp sits on black stock here — light ink, not paper ink */
+.card.reveal.ai .pick-stamp {
+  color: var(--accent-2);
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.center-btn {
+  align-self: center;
+}
+
+/* One breakpoint only: phone gets a stacked lobby + single-column grids. */
+@media (max-width: 560px) {
+  .lobby-split {
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .slots,
+  .reveal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* F4: the stamp slams down onto the kicker on phones — shrink it, pull it
+     off the card edge and give the verdict card head-room so the two never
+     overlap (round 3: the stamp still clipped the kicker's last word) */
+  .verdict-stamp {
+    font-size: 15px;
+    letter-spacing: 2px;
+    inset-block-start: -10px;
+    inset-inline-end: 10px;
+  }
+
+  .card.verdict {
+    padding-block-start: 30px;
+  }
+}
+
+/* Respect users who opt out of animations. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+}
