@@ -315,7 +315,10 @@ class ShaderFilterEngine {
     try {
       const ctx = this.ctx2d!;
       ctx.reset();
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      // drawElementImage maps CSS px → canvas grid px itself (S_css_to_grid
+      // in the spec; measured on Chrome 159 at dpr=2: identity CTM paints a
+      // 100-css-px probe at exactly 100·dpr grid px, a dpr-CTM double-scales
+      // it). A dpr transform here zooms the lens — keep the CTM at identity.
       ctx.drawElementImage(stage, 0, 0);
       const gl = this.gl!;
       gl.activeTexture(gl.TEXTURE0);
