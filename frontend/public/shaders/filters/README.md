@@ -1,43 +1,60 @@
 # Filters
 
 Fullscreen WebGL2 shader passes meant to run **over the UI** — like a lens
-sitting on top of the screen, not behind it. The DOM stays intact and
-accessible underneath; the filter only changes what the user sees.
+sitting on top of the screen, not behind it. The DOM stays intact, live and
+clickable underneath; the filter only changes what the user sees.
 
 ## Files
 
 - `quad.vert` — shared vertex shader: fullscreen triangle from
   `gl_VertexID`, passes `v_uv` (0..1 screen coords) to the fragment stage.
 - `overlay-test.frag` — simple test filter: wobble, chromatic aberration,
-  scanlines, purple accent wash, vignette. Obviously-on when enabled.
+  scanlines, purple accent wash, vignette. Uniforms: `u_scene` (captured
+  UI), `u_res`, `u_time`, `u_intensity` (0 = passthrough, 1 = full filter),
+  `u_flip` (row-order fix), `u_bg` (composite color for transparent pixels).
+- `demo.html` — working end-to-end demo (fake game UI + toggle + liveness
+  proofs). Verified on Chrome 159 / sLim, 2026-12-27.
 
-## Wiring it up (HTML-in-Canvas flow)
+## The verified pipeline (Chrome 159)
 
-Per https://html-in-canvas.dev/docs/overview/ — the UI is drawn into a
-texture, the filter samples that texture, the filtered result is what's on
-screen:
+Spec docs live at `docs/html-in-canvas-overview.md` (fetched from
+https://html-in-canvas.dev/docs/overview/). Reality on Chrome 159 as
+probed today:
 
-1. Mark the canvas and its UI child: `<canvas layoutsubtree
-   content="drawable">` with a `drawable` attribute on the element you draw
-   (Chrome 157+ spells it `content="drawable"`, older Chromium uses
-   `layoutsubtree` — set both).
-2. In `canvas.onpaint`, capture the UI into a texture:
-   - WebGL: `gl.texElementImage2D(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, el)`
-   - WebGPU: `queue.copyElementImageToTexture(el, destination)`
-   - Or draw into a 2d canvas with `ctx.drawElementImage(el, 0, 0)` and
-     upload that as the `u_scene` texture.
-3. Keep DOM + pixels in sync with the returned transform:
-   `el.style.transform = transform.toString()`.
-4. Render `quad.vert` + the filter `.frag` with `u_scene` bound. Uniforms:
-   `u_res` (canvas px), `u_time` (seconds).
+- `<canvas content="drawable" layoutsubtree>` — **set both spellings**; each
+  build ignores the one it doesn't know. Chrome 159 has `content` in the IDL
+  but no `layoutsubtree`; missing either leaves the child un-laid-out and the
+  capture blank.
+- `ctx.drawElementImage(el, 0, 0)` on a 2d context **works**; it returns
+  `undefined` in this build (spec says DOMMatrix) — don't rely on the return.
+- `gl.texElementImage2D` **does not exist yet**; `captureElementImage()`
+  returns an `ElementImage` that neither `texImage2D` nor `createImageBitmap`
+  accepts. So capture = draw into the 2d canvas, then
+  `gl.texImage2D(..., captureCanvas)` — with `UNPACK_FLIP_Y_WEBGL` (set
+  `u_flip = 0` in the shader, or flip once, never twice).
+- First frames throw `No cached paint record for element` until the browser
+  has painted the drawable child once — retry per frame, never let it kill
+  the loop.
+- A child of a `content="drawable"` canvas behaves as if visible for layout
+  and hit testing; the canvas element itself still renders empty, so the
+  WebGL canvas on top can own all visible pixels. Keep it mounted and fade
+  `u_intensity` for on/off — passthrough at 0 is pixel-exact.
 
-Because CSS transforms on the drawn element are ignored for rendering but
-still drive hit testing, the filter is purely visual — clicks land on the
-real DOM underneath.
+## Wiring into the real app
 
-## Testing standalone
+1. Wrap the game UI in the drawable canvas (as `demo.html` does).
+2. Each frame (or on `canvas.onpaint` once the event ships): reset the 2d
+   context, `drawElementImage(app, 0, 0)`, upload, draw the filter pass.
+3. Filters live here as `.frag` files; Vite serves the folder as static
+   assets — `fetch('/shaders/filters/overlay-test.frag')`.
 
-Any fullscreen-quad harness works: bind any texture (even a generated
-checkerboard) as `u_scene` and you'll see the filter pass. Vite serves
-these as static assets from `frontend/public/`, e.g.
-`fetch('/shaders/filters/overlay-test.frag')`.
+## Run the demo
+
+```sh
+cd frontend && npm run dev   # then open
+# http://localhost:5173/shaders/filters/demo.html
+```
+
+Toggle with the button top-right; type into the input to watch the DOM
+update *through* the shader; click the pill to confirm pointer events land
+on the DOM.
