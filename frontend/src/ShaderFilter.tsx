@@ -18,8 +18,9 @@ import { createPortal } from "react-dom";
  *  - repeated capture failures or a lost GL context "eject": the canvases
  *    are removed and the plain DOM UI carries the page (the stage survives
  *    as a fixed div, so React's portal keeps working untouched);
- *  - `?nofilter` skips the engine entirely; `?filter=<name>` picks a
- *    different .frag from /shaders/filters/.
+ *  - strictly opt-in: the engine boots ONLY when the URL carries
+ *    `?filter=<name>` (a .frag in /shaders/filters/); `?nofilter` also
+ *    skips it. No param — plain DOM, no canvases, no GL.
  *
  * Verified on Chrome 159 (see public/shaders/filters/README.md): both
  * `content="drawable"` and `layoutsubtree` must be set, and the first
@@ -116,12 +117,15 @@ class ShaderFilterEngine {
     this.dom = dom;
     this.statusCb = statusCb ?? null;
     const q = new URLSearchParams(window.location.search);
-    if (q.get("filter")) this.filterName = q.get("filter")!;
+    const name = q.get("filter");
+    // opt-in only: no ?filter= in the URL means the engine never boots
+    if (!name) this.eject("no ?filter= param — opt-in via ?filter=<name>");
+    this.filterName = name ?? "";
   }
 
   /** mount the canvases, boot GL, start the loop */
   init() {
-    if (this.gl) return; // idempotent (StrictMode remounts)
+    if (this.gl || this.ejected) return; // idempotent (StrictMode remounts)
     const { captureCanvas, filterCanvas, stage } = this.dom;
 
     // after a destroy() the stage sits in the body — move it back in
@@ -387,8 +391,11 @@ export default function ShaderFilter({
   children: ReactNode;
   showStatus?: boolean;
 }) {
-  // `?nofilter` — plain UI, engine never boots
-  const bypass = new URLSearchParams(window.location.search).has("nofilter");
+  // opt-in gate: the engine runs only with `?filter=<name>`; `?nofilter`
+  // also forces plain UI. No param — no canvases, no GL, no status pill.
+  const bypass =
+    !new URLSearchParams(window.location.search).get("filter") ||
+    new URLSearchParams(window.location.search).has("nofilter");
   const [status, setStatus] = useState<FilterStatus>({ state: "loading" });
   const [on, setOn] = useState(true);
 
