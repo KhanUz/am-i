@@ -42,17 +42,26 @@ probed today:
 
 ## Wiring into the real app
 
-1. Wrap the game UI in the drawable canvas (as `demo.html` does).
-2. Each frame (or on `canvas.onpaint` once the event ships): reset the 2d
-   context, `drawElementImage(app, 0, 0)`, upload, draw the filter pass.
-3. Filters live here as `.frag` files; Vite serves the folder as static
-   assets — `fetch('/shaders/filters/overlay-test.frag')`.
+Done — `frontend/src/ShaderFilter.tsx` is the engine, mounted once in
+`main.tsx` around `<App />` (survives lobby→room phase changes):
 
-## Run the demo
+1. Creates a `content="drawable" layoutsubtree` capture canvas + a
+   `.filter-stage` div inside it (React portal target — the real UI lives
+   there, laid out and clickable) + a fixed `.filter-canvas` on top (z-50).
+2. Each frame: `drawElementImage(stage)` → `texImage2D` → shader pass.
+3. Toggle pill bottom-left fades `u_intensity`; ejects to plain DOM on
+   persistent failure. `?nofilter` bypasses, `?filter=<name>` swaps .frag.
+
+Filters live here as `.frag` files; Vite serves the folder as static
+assets — `fetch('/shaders/filters/<name>.frag')`.
+
+## Run the demos
 
 ```sh
 cd frontend && npm run dev   # then open
-# http://localhost:5173/shaders/filters/demo.html
+# http://localhost:5173/                      — real app under the filter
+# http://localhost:5173/?nofilter             — engine bypassed
+# http://localhost:5173/shaders/filters/demo.html — standalone demo
 ```
 
 Toggle with the button top-right; type into the input to watch the DOM
