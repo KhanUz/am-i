@@ -94,6 +94,42 @@ body {
   color: var(--text);
 }
 
+/* ---------- scrollbars: one house recipe, everywhere ----------
+   scrollbar-color/width set at :root inherit into every scroller — the
+   .table, textareas, the page itself — so there is exactly one scrollbar
+   look and nothing needs per-container styling. thumb: the house violet
+   pressed into the muted gray (≥3:1 against the felt, WCAG 1.4.11);
+   track: transparent, the felt shows through. thin: a slim bar that
+   aligns with the chrome — scrolling itself stays wheel/touch/keyboard,
+   the bar is just the affordance. */
+:root {
+  --scrollbar-thumb: color-mix(in oklab, var(--accent) 40%, var(--muted));
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+/* legacy WebKit engines without the standard properties: the fallback
+   reads the same custom properties — they cascade into the pseudo-elements */
+@supports not (scrollbar-color: auto) {
+  /* thin would suppress ::-webkit-scrollbar styling in engines that ship
+     scrollbar-width without scrollbar-color — reset it here */
+  :root {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 5px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
 /* ---------- the living room (shader background) ---------- */
 
 .shader-bg {
