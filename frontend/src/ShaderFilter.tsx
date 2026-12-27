@@ -63,10 +63,18 @@ export type FilterStatus =
 
 /** module-level: App holds this true while connecting/forging/sending */
 let loadingWanted = false;
+/** until when a transition pulse holds the swell at full (ms timestamp) */
+let pulseUntil = 0;
 
-/** raise or lower the engine's loading swell (crtmosh reads u_loading) */
+/** raise or lower the held swell (crtmosh reads u_loading) */
 export function setShaderLoading(on: boolean) {
   loadingWanted = on;
+}
+
+/** kick the mosh to full for ~ms, then decay back to the held level —
+ *  the corruption IS the cut between table states (reveal, new round…) */
+export function pulseShaderMosh(ms = 1200) {
+  pulseUntil = performance.now() + ms;
 }
 
 /* ---------- knobs ---------- */
@@ -510,10 +518,12 @@ class ShaderFilterEngine {
     this.intensity += (target - this.intensity) * 0.14;
     if (Math.abs(this.intensity - target) < 0.004) this.intensity = target;
 
-    // the loading swell eases in and out so effects dissolve, not snap
+    // the loading swell eases in and out so effects dissolve, not snap —
+    // a transition pulse pins it to full until pulseUntil, then decays
     if (this.forceLoading === null) {
-      const loadTarget = loadingWanted ? 1 : 0;
-      this.loadingAmt += (loadTarget - this.loadingAmt) * 0.08;
+      const held = loadingWanted || performance.now() < pulseUntil;
+      const loadTarget = held ? 1 : 0;
+      this.loadingAmt += (loadTarget - this.loadingAmt) * (held ? 0.3 : 0.05);
       if (Math.abs(this.loadingAmt - loadTarget) < 0.004) this.loadingAmt = loadTarget;
     }
 

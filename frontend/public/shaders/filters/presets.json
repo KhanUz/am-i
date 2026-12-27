@@ -1,3 +1,16 @@
 {
-  "_comment": "Saved knob configs from the tuning panel. Keys are filter names, values are { knobName: value }. The agent writes these when you send a config; localStorage tweaks (from the sliders) win over these at load time."
+  "_comment": "Saved knob configs from the tuning panel. Keys are filter names, values are { knobName: value }. The agent writes these when you send a config; localStorage tweaks (from the sliders) win over these at load time.",
+  "crtmosh": {
+    "u_curve": 1.14,
+    "u_scan": 0.41,
+    "u_mask": 0.29,
+    "u_flicker": 0.265,
+    "u_glare": 0.255,
+    "u_speed": 0.66,
+    "u_blocks": 0.465,
+    "u_sort": 1.67,
+    "u_slam": 0.96,
+    "u_hold": 1.42,
+    "u_jitter": 1.87
+  }
 }

@@ -3,7 +3,7 @@ import type { Slot } from "./protocol";
 import { useRoom } from "./useRoom";
 import ShaderBackground from "./ShaderBackground";
 import { play, isMuted, setMuted, onMuteChange, startMusic } from "./sfx";
-import { setShaderLoading } from "./ShaderFilter";
+import { setShaderLoading, pulseShaderMosh } from "./ShaderFilter";
 
 /* ---------- small pieces ---------- */
 
@@ -211,6 +211,22 @@ export default function App() {
     setShaderLoading(houseBusy);
     return () => setShaderLoading(false);
   }, [houseBusy]);
+
+  // every cut between table states IS a mosh: the corruption spikes as the
+  // table changes — reveal lands, a new round is dealt, seats change.
+  // Keyed on phase+round so each transition pulses exactly once.
+  const moshKey = `${room.phase}:${room.gamePhase}:${room.round}:${room.players.length}`;
+  const lastMoshKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastMoshKey.current === null) {
+      lastMoshKey.current = moshKey; // first paint is not a transition
+      return;
+    }
+    if (lastMoshKey.current === moshKey) return;
+    lastMoshKey.current = moshKey;
+    // seating churn gets a shorter pulse than a verdict landing
+    pulseShaderMosh(room.gamePhase === "reveal" || room.round > 0 ? 1500 : 900);
+  }, [moshKey, room.gamePhase, room.round]);
 
   // the room's atmosphere: shader background follows the game's pulse
   const shaderMood =
