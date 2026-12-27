@@ -23,7 +23,7 @@ void main() {
   vec3 scene = mix(u_bg, s.rgb, s.a);
 
   // cell size in device pixels — breathes, but never enough to hide text
-  float pxSize = 6.5 + 1.5 * sin(u_time * 0.35);
+  float pxSize = 2.5 + 1.5 * sin(u_time * 0.35);
 
   // snap the sample to the center of each cell
   vec2 cells = u_res / pxSize;
