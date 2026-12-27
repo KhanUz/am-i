@@ -81,6 +81,11 @@ function pick<T>(arr: T[]): T {
     return id ? this.players.get(id) : undefined;
   }
 
+  /** the live player with this exact name, if seated */
+  byName(name: string): Player | undefined {
+    return [...this.players.values()].find((p) => p.name === name);
+  }
+
   asker(): Player | undefined {
     return this.player(this.askerId);
   }
@@ -97,14 +102,6 @@ function pick<T>(arr: T[]): T {
       if (now - v.at > 30 * 60_000) this.departed.delete(k);
     }
 
-    // duplicate live name → auto-dedupe so chips and reveals stay unambiguous
-    const liveNames = new Set([...this.players.values()].map((p) => p.name));
-    if (liveNames.has(name)) {
-      let n = 2;
-      while (liveNames.has(`${name}-${n}`)) n += 1;
-      name = `${name}-${n}`;
-    }
-
     // reconnecting player → restore their seat (id, score, facts)
     const gone = this.departed.get(name);
     if (gone) {
@@ -112,6 +109,25 @@ function pick<T>(arr: T[]): T {
       const player: Player = { id: gone.id, name, ws, facts: gone.facts, score: gone.score };
       this.players.set(player.id, player);
       return player;
+    }
+
+    // seat takeover: a join whose name matches a LIVE player is a reconnect
+    // racing the dead socket (funnel/tunnel hiccups) — hand the seat over
+    // (same id, score, facts) so role state (askerId/answererId) stays
+    // theirs. The old socket's eventual close is then a no-op (leave()).
+    const seated = this.byName(name);
+    if (seated) {
+      seated.ws = ws;
+      return seated;
+    }
+
+    // duplicate live name (a genuinely different player picking the same
+    // handle) → auto-dedupe so chips and reveals stay unambiguous
+    const liveNames = new Set([...this.players.values()].map((p) => p.name));
+    if (liveNames.has(name)) {
+      let n = 2;
+      while (liveNames.has(`${name}-${n}`)) n += 1;
+      name = `${name}-${n}`;
     }
 
     const player: Player = { id: crypto.randomUUID(), name, ws, facts: [], score: 0 };
@@ -126,10 +142,17 @@ function pick<T>(arr: T[]): T {
     return p;
   }
 
-  /** Returns the removed player, or undefined if the id was unknown. */
-  removePlayer(id: string): Player | undefined {
+  /**
+   * Remove the seat owned by this socket. Returns the removed player, or
+   * undefined if the id was unknown — or if the seat was taken over by a
+   * fresh socket (funnel reconnect raced the dead one): the dying socket's
+   * close must not evict the new holder, park the seat, or abort the round.
+   */
+  removePlayer(id: string, ws: WebSocket): Player | undefined {
     const player = this.players.get(id);
     if (!player) return undefined;
+    // seat takeover happened if the seat's live socket isn't the dying one
+    if (player.ws !== ws) return undefined;
     this.players.delete(id);
     // remember the seat so the same name rejoins with score + profile intact
     this.departed.set(player.name, {

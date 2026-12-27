@@ -279,7 +279,9 @@ function nextRound(conn: Connection): void {
 function leave(conn: Connection): void {
   const { room, playerId } = conn;
   if (room && playerId) {
-    const removed = room.removePlayer(playerId);
+    // pass the dying socket: if the seat was taken over by a reconnect, this
+    // close is a no-op — the seat (and the running round) stays intact
+    const removed = room.removePlayer(playerId, conn.ws);
     if (removed) {
       room.broadcast({
         type: "player_left",
