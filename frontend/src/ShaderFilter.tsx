@@ -228,9 +228,10 @@ class ShaderFilterEngine {
     // opt-in only: no ?filter= in the URL means the engine never boots
     if (!name) this.eject("no ?filter= param — opt-in via ?filter=<name>");
     this.filterName = name ?? "";
-    // a single-filter preview pins the loading swell to 1 so shaders that
-    // gate on it (crtmosh) show their full effect while tuning
-    if (name) this.forceLoading = 1;
+    // pin the loading swell ONLY when asked (?filter=crtmosh&loading=1) —
+    // a tuning aid; by default the swell follows the real game state so
+    // the datamosh layer wakes only while the house actually works
+    if (q.has("loading")) this.forceLoading = 1;
   }
 
   /** mount the canvases, boot GL, start the loop */
