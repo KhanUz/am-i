@@ -25,5 +25,22 @@ services:
     depends_on:
       - backend
 
+  # content-deck back office — its own tiny container, shared DB file only.
+  # Published to the HOST's loopback (127.0.0.1) so only this machine can
+  # reach it; LAN/tailnet devices cannot. No depends_on: it only touches
+  # the SQLite file, never the other services. Port 8083: metube owns 8081.
+  admin:
+    build:
+      context: ./admin
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ami-db:/data
+    ports:
+      - "127.0.0.1:8083:8081"
+    environment:
+      PORT: 8081
+      DB_PATH: /data/am-i.db
+
 volumes:
   ami-db:

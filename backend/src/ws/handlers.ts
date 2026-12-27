@@ -179,21 +179,11 @@ function submitAnswer(conn: Connection, msg: AnswerMsg): void {
   if (!text) return sendError(conn.ws, "empty answer");
 
   const answerer = room.answerer()!;
-  const asker = room.asker();
   answerer.facts.push(text); // growing profile for AI impersonation
 
   // The house writes its bluff while the table watches — phase: forging.
   room.phase = "forging";
-  room.broadcast({
-    type: "state",
-    phase: "forging",
-    round: room.round,
-    asker: asker ? publicPlayer(asker) : null,
-    answerer: publicPlayer(answerer),
-    question: room.question,
-    candidates: null, // candidates are asker-only, and not before guessing
-    reveal: null,
-  });
+  room.broadcast({ type: "forging" });
 
   void impersonate(room.question ?? "", answerer.name, answerer.facts).then((forged) => {
     // Round died while the AI was thinking (answerer left) → drop the bluff.
