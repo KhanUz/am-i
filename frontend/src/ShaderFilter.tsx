@@ -201,7 +201,7 @@ declare global {
 }
 
 /** the default chain — the house look, always on unless ?nofilter */
-const DEFAULT_CHAIN = ["crtwave"];
+const DEFAULT_CHAIN = ["crt", "dreamwave"];
 
 /** one link in the chain: a compiled filter and its render target */
 type Pass = {
@@ -726,9 +726,7 @@ export default function ShaderFilter({
 
   const label =
     status.state === "running"
-      ? on
-        ? `shaders: ${status.filter}`
-        : "shaders: off"
+      ? `shaders: ${status.filter}`
       : status.state === "passthrough"
         ? `passthrough — ${status.reason}`
         : "shaders loading…";
