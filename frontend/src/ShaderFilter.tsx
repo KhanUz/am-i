@@ -59,6 +59,16 @@ export type FilterStatus =
   | { state: "running"; filter: string }
   | { state: "passthrough"; reason: string };
 
+/* ---------- the loading swell ---------- */
+
+/** module-level: App holds this true while connecting/forging/sending */
+let loadingWanted = false;
+
+/** raise or lower the engine's loading swell (crtmosh reads u_loading) */
+export function setShaderLoading(on: boolean) {
+  loadingWanted = on;
+}
+
 /* ---------- knobs ---------- */
 
 /**
@@ -186,6 +196,11 @@ class ShaderFilterEngine {
   private knobs: Knob[] = [];
   private knobValues: Record<string, number> = {};
   private knobLocs: Record<string, WebGLUniformLocation | null> = {};
+  private loadingLoc: WebGLUniformLocation | null = null;
+  /** 0..1 swell toward loadingWanted, smoothed so effects dissolve */
+  private loadingAmt = 0;
+  /** ?filter=<name> previews force the swell to 1 (standalone testing) */
+  private forceLoading: number | null = null;
   private presets: Record<string, Record<string, number>> = {};
   private onKnobsCb: ((knobs: Knob[], values: Record<string, number>) => void) | null = null;
 
@@ -213,6 +228,9 @@ class ShaderFilterEngine {
     // opt-in only: no ?filter= in the URL means the engine never boots
     if (!name) this.eject("no ?filter= param — opt-in via ?filter=<name>");
     this.filterName = name ?? "";
+    // a single-filter preview pins the loading swell to 1 so shaders that
+    // gate on it (crtmosh) show their full effect while tuning
+    if (name) this.forceLoading = 1;
   }
 
   /** mount the canvases, boot GL, start the loop */
@@ -419,6 +437,8 @@ class ShaderFilterEngine {
     gl.uniform1i(this.uniforms.u_scene, 0);
     gl.uniform1f(this.uniforms.u_flip, 0.0); // flip handled at upload
     gl.uniform3f(this.uniforms.u_bg, ...this.bgColor);
+    // the loading gate: only wired when the shader declares the uniform
+    this.loadingLoc = gl.getUniformLocation(prog, "u_loading");
     // knob locations — a missing uniform just yields null and is skipped
     this.knobLocs = {};
     for (const k of this.knobs) {
@@ -489,6 +509,13 @@ class ShaderFilterEngine {
     this.intensity += (target - this.intensity) * 0.14;
     if (Math.abs(this.intensity - target) < 0.004) this.intensity = target;
 
+    // the loading swell eases in and out so effects dissolve, not snap
+    if (this.forceLoading === null) {
+      const loadTarget = loadingWanted ? 1 : 0;
+      this.loadingAmt += (loadTarget - this.loadingAmt) * 0.08;
+      if (Math.abs(this.loadingAmt - loadTarget) < 0.004) this.loadingAmt = loadTarget;
+    }
+
     this.syncSize();
     this.capture();
 
@@ -496,6 +523,7 @@ class ShaderFilterEngine {
     gl.uniform2f(this.uniforms.u_res, this.dom.filterCanvas.width, this.dom.filterCanvas.height);
     gl.uniform1f(this.uniforms.u_time, (performance.now() - this.t0) * 0.001);
     gl.uniform1f(this.uniforms.u_intensity, this.intensity);
+    if (this.loadingLoc) gl.uniform1f(this.loadingLoc, this.forceLoading ?? this.loadingAmt);
     for (const k of this.knobs) {
       const loc = this.knobLocs[k.name];
       if (loc) gl.uniform1f(loc, this.knobValues[k.name]);
